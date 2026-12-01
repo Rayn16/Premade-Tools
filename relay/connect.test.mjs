@@ -10,7 +10,7 @@ function open(search, fetch) {
   const location = { search, hash: '', hostname: 'x.workers.dev', origin: 'https://x.workers.dev', replace(u) { this.went = u; } };
   const el = { addEventListener() {}, querySelectorAll: () => [] };
   const app = new Function('location', 'localStorage', 'history', 'document', 'navigator', 'window', 'addEventListener', 'setInterval', 'fetch',
-    'var TAPROWS, MARK = "";' + src + '\nreturn { TOKEN, PCS, connect };')(location, localStorage, { state: null, replaceState() {} },
+    'var TAPROWS, MARK = "";' + src + '\nreturn { TOKEN, PCS, connect, refresh };')(location, localStorage, { state: null, replaceState() {} },
     { getElementById: () => el, addEventListener() {} }, { standalone: true }, {}, () => {}, () => 0, fetch);
   return { ...app, location };
 }
@@ -39,4 +39,10 @@ assert.equal(a.TOKEN, 'NEWER', 'an icon added later, with a newer key, wins agai
 
 await assert.rejects(open('', async () => new Response('not found', { status: 404 })).connect('abcdefgh'), /isn't right/, 'a wrong code says so');
 await assert.rejects(open('').connect('abc'), /8 letters/, 'a short code never leaves the phone');
+
+// Forgotten on the PC: the saved copy of its vault goes (it would show as if still connected), the look stays.
+kept.set('vaultCache', JSON.stringify([{ me: 'p1', phones: [{ ID: 'p1' }], version: '1', config: { theme: 'league' } }, [{ id: 'f1' }]]));
+a = open('?t=DEAD&link=' + encodeURIComponent(NEW), async () => new Response('not paired', { status: 401 }));
+await a.refresh().catch(() => {}); // the drawing that follows needs the page, which isn't here
+assert.deepEqual(JSON.parse(kept.get('vaultCache')), [{ me: '', phones: [], version: '', config: { theme: 'league' } }, []], "a phone the PC doesn't know forgets the vault it showed");
 console.log('connect ok');

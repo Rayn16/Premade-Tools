@@ -189,6 +189,10 @@ async function refresh() {
     OFFLINE = true; UNPAIRED = e.message === 'not paired' || (HOSTED && !PCS.length);
     if (!ST) { try { [ST, ITEMS] = JSON.parse(localStorage.getItem('vaultCache')) || []; } catch (e2) {} }
     if (!ST) { ST = { me: '', phones: [], version: '', config: { theme: 'red' } }; ITEMS = []; } // never reached the PC: the phone's own tools still work
+    if (e.message === 'not paired') { // forgotten on the PC: the saved copy of its vault goes too (it would show as if still connected); the look stays
+      ST = { me: '', phones: [], version: '', config: ST.config }; ITEMS = [];
+      try { localStorage.setItem('vaultCache', JSON.stringify([ST, ITEMS])); } catch (e2) {}
+    }
   }
   const now = JSON.stringify([ST, ITEMS, OFFLINE, UNPAIRED, DL, CVS, PDFST, TRST]);
   if (now !== LAST || S.page === 'phones') render(); // Phones: "checked 5 minutes ago", and the Android app's own checks
@@ -401,7 +405,7 @@ function phonesView() {
       ${me && ios && !neverBackedUp(p) ? `<div class="guide">${iosGuide(p)}</div>` : ''}</section>`;
   }).join('');
   return `${vaultSeg('phones')}<div class="phones">${list || `<div class="empty">${icon('phones')}<h2>No phones yet</h2></div>`}</div>
-    <p class="hint">${icon(OFFLINE ? 'alert' : 'pc')}${OFFLINE ? "Can't reach your PC" : 'Connected to your PC'}</p>
+    <p class="hint">${icon(OFFLINE ? 'alert' : 'pc')}${UNPAIRED ? 'Not connected to your PC' : OFFLINE ? "Can't reach your PC" : 'Connected to your PC'}</p>
     <p class="hint">${icon('info')}<span>To add another phone, open Premade on your PC: Vault › Phones › <b>Add a phone</b>.</span></p>`;
 }
 
