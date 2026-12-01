@@ -191,7 +191,8 @@ function phonesView() {
     const never = ios && new Date(p.LastSeen) - new Date(p.Paired) < 5000; // an iPhone that never ran the backup Shortcut
     const checks = never ? [[true, 'Shows, saves and restores what your other phones deleted']]
       : ios ? [[true, 'Backs up when it joins your home Wi-Fi, and when it starts charging'], [true, 'Covers photos and videos, screenshots, screen recordings, WhatsApp and Telegram media. Not voice memos.']]
-      : [[st.binOn !== false, "Gallery's Recycle bin is on", "Gallery's Recycle bin looks off"], [st.allFiles, 'All files access allowed', 'All files access is off'], [st.battery, 'Battery set to Unrestricted', 'Battery is not Unrestricted']];
+      : [!(st.model && st.binOn == null) && [st.binOn !== false, "Gallery's Recycle bin is on", "Gallery's Recycle bin looks off"], [st.allFiles, 'All files access allowed', 'All files access is off'], [st.battery, 'Battery set to Unrestricted', 'Battery is not Unrestricted'],
+        st.auto && [false, '', 'Auto-start may be off, so the phone can stop Premade']].filter(Boolean); // only a Samsung has that bin switch (an app from before this doesn't say which phone it is)
     const state = never ? "Connected. What's deleted on it isn't kept yet" : ios ? 'Last backup ' + whenShort(new Date(p.LastSeen)) : (up ? 'Watching the bin, checked ' : 'Not seen since ') + ago(p.LastSeen);
     return `<section class="phone">${icon('phones')}<div><h2>${esc(p.Name)}</h2><p class="state"><i class="dot ${ios ? '' : up ? 'on' : 'warn'}"></i>${state}${p.Restores ? `. ${plural(p.Restores, 'file')} waiting to restore` : ''}</p></div>
       <p class="n"><b>${n}</b>kept</p>

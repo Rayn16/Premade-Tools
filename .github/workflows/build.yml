@@ -26,6 +26,7 @@ jobs:
           else # no secret yet: sign with a throwaway key so the code is still checked, but don't release it
             keytool -genkeypair -keystore android/vault.keystore -storetype PKCS12 -storepass premadevault -keypass premadevault -alias vault -keyalg RSA -dname CN=temp
           fi
+          javac -d /tmp/hunt android/app/src/main/java/tools/premade/vault/Hunt.java android/app/src/test/java/tools/premade/vault/HuntCheck.java && java -cp /tmp/hunt tools.premade.vault.HuntCheck
           gradle -p android assembleRelease
           cp android/app/build/outputs/apk/release/app-arm64-v8a-release.apk pc/apk/PremadeTools.apk
           cp android/app/build/outputs/apk/release/app-armeabi-v7a-release.apk pc/PremadeTools-32bit.apk
