@@ -397,7 +397,8 @@ function phonesView() {
     const n = live().filter((i) => i.phone === p.ID).length;
     const checks = ios ? (neverBackedUp(p) ? [[true, 'Shows, saves and restores what your other phones deleted']]
       : [[true, 'Backs up when it joins your home Wi-Fi, and when it starts charging'], [true, 'Covers photos and videos, screenshots, screen recordings, WhatsApp and Telegram media. Not voice memos.']])
-      : [[st.binOn !== false, "Gallery's Recycle bin is on", "Gallery's Recycle bin looks off", 'bin'], [st.allFiles, 'All files access allowed', 'All files access is off', 'files'], [st.battery, 'Battery set to Unrestricted', 'Battery is not Unrestricted', 'battery']];
+      : [!(st.model && st.binOn == null) && [st.binOn !== false, "Gallery's Recycle bin is on", "Gallery's Recycle bin looks off", 'bin'], [st.allFiles, 'All files access allowed', 'All files access is off', 'files'], [st.battery, 'Battery set to Unrestricted', 'Battery is not Unrestricted', 'battery'],
+        st.auto && [false, '', 'Auto-start may be off, so this phone can stop Premade', 'auto']].filter(Boolean); // only a Samsung has that bin switch (an app from before this doesn't say which phone it is)
     const state = ios ? (neverBackedUp(p) ? "Connected. What's deleted on it isn't kept yet" : 'Last backup ' + whenShort(new Date(p.LastSeen))) : (up ? 'Watching the bin, checked ' : 'Not seen since ') + ago(p.LastSeen);
     return `<section class="phone">${icon('phones')}<div><h2>${esc(p.Name)}</h2><p class="state"><i class="dot ${ios ? '' : up ? 'on' : 'warn'}"></i>${me ? 'This phone. ' : ''}${state}</p></div><p class="n"><b>${n}</b>kept</p>
       <ul>${checks.map(([ok, yes, no, fix]) => `<li class="${ok ? '' : 'is-bad'}">${icon(ios ? 'info' : ok ? 'check' : 'alert')}<span class="grow">${ok ? yes : no}</span>${!ok && me && NATIVE ? `<button type="button" class="btn small" data-fix="${fix}">Fix</button>` : ''}</li>`).join('')}

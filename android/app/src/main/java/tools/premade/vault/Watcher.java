@@ -34,8 +34,9 @@ import java.util.regex.Pattern;
 /**
  * The watcher. Each run (on every change in the phone's media, and every 15 min) it looks for new files in Samsung's Recycle bin (Android/.Trash) and Android's
  * own trash, copies each new one into the app's storage at once (so emptying the bin later can't lose it), and
- * sends what it holds to the PC whenever the PC is reachable. Every 5 min it compares the phone's file list with
- * the last one to spot files that vanished without passing the bin, and reports those as "couldn't be saved".
+ * sends what it holds to the PC whenever the PC is reachable. At most once a minute it also compares the phone's file
+ * list with the last one. A file that vanished is looked for in the hidden folders other brands' galleries use as
+ * their bin (Hunt) and kept from there; one that's nowhere is reported as "couldn't be saved".
  */
 final class Watcher {
     static final String TAG = "Vault";
@@ -69,7 +70,7 @@ final class Watcher {
                 if (Vault.allFiles()) {
                     w.scanBin();
                     long last = Vault.prefs(c).getLong("lastList", 0);
-                    if (System.currentTimeMillis() - last > 5 * 60_000) {
+                    if (System.currentTimeMillis() - last > 60_000) {
                         w.checkList();
                         Vault.prefs(c).edit().putLong("lastList", System.currentTimeMillis()).apply();
                     }
@@ -144,8 +145,8 @@ final class Watcher {
     }
 
     /** Copies a new bin file into the app's own storage, to be sent to the PC. */
-    private void keep(String key, File f, String name, String folder, long at) {
-        if (done.contains(key)) return;
+    private boolean keep(String key, File f, String name, String folder, long at) {
+        if (done.contains(key)) return true;
         String id = Long.toString(System.nanoTime());
         File bin = new File(pending, id + ".bin");
         try {
@@ -157,11 +158,23 @@ final class Watcher {
             JSONObject m = new JSONObject().put("key", key).put("name", name).put("folder", folder).put("at", at).put("sha", hex(md.digest()));
             write(new File(pending, id + ".json"), m.toString());
             markDone(key);
-            Log.i(TAG, "kept " + folder + "/" + name);
+            trail("kept " + folder + "/" + name + " from " + f.getParent());
+            return true;
         } catch (Exception e) {
             bin.delete(); // try again next round
-            Log.w(TAG, "keep " + key, e);
+            trail("couldn't copy " + name + ": " + e.getMessage());
+            return false;
         }
+    }
+
+    /** The last few things the watcher did, sent to the PC with each check-in: when a deleted file doesn't show up,
+     *  this says which step it stopped at. */
+    private void trail(String what) {
+        Log.i(TAG, what);
+        if (what.length() > 200) what = what.substring(0, 200);
+        String[] old = Vault.prefs(c).getString("trail", "").split("\n");
+        String line = new java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.US).format(new java.util.Date()) + " " + what;
+        Vault.prefs(c).edit().putString("trail", String.join("\n", Arrays.copyOfRange(old, Math.max(0, old.length - 11), old.length)) + "\n" + line).apply();
     }
 
     private void markDone(String key) throws Exception {
@@ -172,17 +185,18 @@ final class Watcher {
     // ---------- files that vanished without the bin ----------
 
     private void checkList() {
-        Map<String, String[]> now = new HashMap<>(); // path → {size, owner package, date added}
-        String[] cols = {MediaStore.MediaColumns.DATA, MediaStore.MediaColumns.SIZE, MediaStore.MediaColumns.OWNER_PACKAGE_NAME, MediaStore.MediaColumns.DATE_ADDED};
+        Map<String, String[]> now = new HashMap<>(); // path → {size, owner package, date added, date changed}: every file Gallery and Files show
+        String[] cols = {MediaStore.MediaColumns.DATA, MediaStore.MediaColumns.SIZE, MediaStore.MediaColumns.OWNER_PACKAGE_NAME, MediaStore.MediaColumns.DATE_ADDED, MediaStore.MediaColumns.DATE_MODIFIED};
         try (Cursor cur = c.getContentResolver().query(MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL), cols, null, null)) {
             String root = Vault.ROOT.getPath() + "/";
             while (cur != null && cur.moveToNext()) {
                 String path = cur.getString(0);
                 if (path == null || !path.startsWith(root) || path.contains("/.")) continue;
                 String rel = path.substring(root.length());
-                boolean watched = false;
-                for (String w : WATCHED) watched |= rel.startsWith(w);
-                if (watched) now.put(rel, new String[]{cur.getString(1), cur.getString(2), cur.getString(3)});
+                if (rel.startsWith("Android/data/") || rel.startsWith("Android/obb/")) continue;
+                String[] v = {cur.getString(1), cur.getString(2), cur.getString(3), cur.getString(4)};
+                for (int i = 0; i < v.length; i++) if (v[i] == null) v[i] = "";
+                now.put(rel, v);
             }
         } catch (Exception e) { Log.w(TAG, "list", e); return; }
 
@@ -190,33 +204,51 @@ final class Watcher {
         try (BufferedReader r = new BufferedReader(new FileReader(listFile))) {
             for (String l; (l = r.readLine()) != null; ) {
                 String[] t = l.split("\t", -1);
-                if (t.length == 4) before.put(t[0], new String[]{t[1], t[2], t[3]});
+                if (t.length >= 4) before.put(t[0], new String[]{t[1], t[2], t[3], t.length > 4 ? t[4] : ""}); // 4: a list from before the app kept the time
             }
         } catch (Exception ignored) {}
 
+        Map<String, String[]> again = new HashMap<>(); // found but not copied (the phone is full?): looked for again next time
         if (!before.isEmpty()) {
-            Set<String> nameSize = new HashSet<>();
-            for (Map.Entry<String, String[]> e : now.entrySet()) nameSize.add(new File(e.getKey()).getName() + "|" + e.getValue()[0]);
-            long nowS = System.currentTimeMillis() / 1000;
-            Map<String, String[]> gone = new HashMap<>();
+            Set<String> still = new HashSet<>(); // name and size, or size and time, of what's still there: the same file, moved or renamed
+            for (Map.Entry<String, String[]> e : now.entrySet()) {
+                still.add(new File(e.getKey()).getName() + "|" + e.getValue()[0]);
+                still.add(e.getValue()[0] + "@" + e.getValue()[3]);
+            }
+            Map<Hunt.Gone, String[]> gone = new HashMap<>();
             for (Map.Entry<String, String[]> e : before.entrySet()) {
                 String rel = e.getKey();
                 if (now.containsKey(rel) || binNames.contains(rel)) continue; // still there, or went to the bin
                 File f = new File(Vault.ROOT, rel);
                 String[] v = e.getValue();
-                if (f.exists() || nameSize.contains(f.getName() + "|" + v[0])) continue; // still there, or just moved
-                if (nowS - parseLong(v[2]) < 15 * 60) continue; // short-lived temp files
-                gone.put(rel, v);
+                if (f.exists() || still.contains(f.getName() + "|" + v[0]) || !v[3].isEmpty() && still.contains(v[0] + "@" + v[3])) continue;
+                gone.put(new Hunt.Gone(rel, parseLong(v[0]), parseLong(v[3])), v);
             }
-            if (!gone.isEmpty()) scanBin(); // it may have reached the bin since the last look
-            for (Map.Entry<String, String[]> e : gone.entrySet()) {
-                if (binNames.contains(e.getKey())) continue;
-                reportMissed(new File(e.getKey()).getName(), new File(e.getKey()).getParent(), e.getValue()[1]);
+            if (!gone.isEmpty()) {
+                scanBin(); // it may have reached the bin since the last look
+                gone.keySet().removeIf(g -> binNames.contains(g.rel));
+                Hunt.find(Vault.ROOT, gone.keySet(), now.keySet(), new HashSet<>(Arrays.asList("Android/data", "Android/obb", "Android/.Trash")));
+            }
+            long nowS = System.currentTimeMillis() / 1000;
+            for (Map.Entry<Hunt.Gone, String[]> e : gone.entrySet()) {
+                Hunt.Gone g = e.getKey();
+                File was = new File(g.rel);
+                String folder = was.getParent() == null ? "" : was.getParent();
+                if (g.at != null) {
+                    if (!keep("gone/" + g.rel + "|" + g.size + "|" + g.mtime, g.at, was.getName(), folder, System.currentTimeMillis())) again.put(g.rel, e.getValue());
+                    continue;
+                }
+                boolean watched = false;
+                for (String w : WATCHED) watched |= g.rel.startsWith(w);
+                boolean young = nowS - parseLong(e.getValue()[2]) < 15 * 60; // short-lived temp files
+                trail("gone, found nowhere: " + g.rel + (young ? " (new, not reported)" : watched ? "" : " (not a watched folder)"));
+                if (watched && !young) reportMissed(was.getName(), folder, e.getValue()[1]);
             }
         }
+        now.putAll(again);
         StringBuilder sb = new StringBuilder();
         for (Map.Entry<String, String[]> e : now.entrySet())
-            sb.append(e.getKey()).append('\t').append(e.getValue()[0]).append('\t').append(e.getValue()[1]).append('\t').append(e.getValue()[2]).append('\n');
+            sb.append(e.getKey()).append('\t').append(String.join("\t", e.getValue())).append('\n');
         try { write(listFile, sb.toString()); } catch (Exception ignored) {}
     }
 
@@ -244,17 +276,25 @@ final class Watcher {
     // ---------- talking to the PC ----------
 
     private void sync() {
-        if (!Vault.canReachHome(c)) return;
+        // Away from home the relay's link carries the calls (Vault.base), so no Tailscale is needed.
+        boolean home = Vault.canReachHome(c);
+        if (!home && Vault.prefs(c).getString("away", null) == null) return;
         Drops.check(c); // first: File drop works while the vault can't take files
         try {
             File[] metas = pending.listFiles((d, n) -> n.endsWith(".json"));
             if (metas != null) {
                 Arrays.sort(metas);
-                for (File meta : metas) send(meta);
+                for (File meta : metas) {
+                    // ponytail: the relay takes 100 MB per request, so bigger files wait for home Wi-Fi; send them in pieces if that matters
+                    if (!home && new File(meta.getPath().replace(".json", ".bin")).length() > 90L << 20) continue;
+                    send(meta);
+                }
             }
             JSONObject s = new JSONObject().put("allFiles", Vault.allFiles()).put("battery", Vault.battery(c))
                     .put("binOn", Vault.binOn()).put("watching", Vault.allFiles()).put("pending", pendingCount(c))
-                    .put("app", Updater.myVersion(c));
+                    .put("app", Updater.myVersion(c)).put("auto", Vault.autoStart(c))
+                    .put("model", android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL).put("android", android.os.Build.VERSION.RELEASE)
+                    .put("abi", android.os.Build.SUPPORTED_ABIS[0]).put("trail", Vault.prefs(c).getString("trail", ""));
             Vault.call(c, "POST", "/api/phone/checkin", s);
             restores();
         } catch (Exception e) {

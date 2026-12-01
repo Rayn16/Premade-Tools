@@ -155,6 +155,7 @@ public class MainActivity extends Activity {
                 // Files deleted before pairing aren't saved: Vault protects from today on.
                 Vault.prefs(this).edit().putString("token", r.getString("token"))
                         .putLong("baseline", System.currentTimeMillis()).putBoolean("setupDone", false).apply();
+                new java.io.File(getFilesDir(), "list.tsv").delete(); // the file list starts again too, or what went while unpaired would count as deleted now
             } catch (Exception e) { err = e.getMessage(); }
             final String msg = err;
             runOnUiThread(() -> {
@@ -170,8 +171,9 @@ public class MainActivity extends Activity {
         @JavascriptInterface public String status() {
             try {
                 return new JSONObject().put("paired", Vault.paired(MainActivity.this)).put("allFiles", Vault.allFiles())
-                        .put("battery", Vault.battery(MainActivity.this)).put("binOn", Vault.binOn())
-                        .put("pending", Watcher.pendingCount(MainActivity.this)).put("phone", Watcher.deviceName(MainActivity.this)).toString();
+                        .put("battery", Vault.battery(MainActivity.this)).put("binOn", Vault.binOn()).put("auto", Vault.autoStart(MainActivity.this))
+                        .put("pending", Watcher.pendingCount(MainActivity.this)).put("phone", Watcher.deviceName(MainActivity.this))
+                        .put("model", android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL).toString();
             } catch (Exception e) { return "{}"; }
         }
         @JavascriptInterface public void fix(String what) {
@@ -180,6 +182,10 @@ public class MainActivity extends Activity {
                 case "files": i = new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:" + getPackageName())); break;
                 case "battery": i = new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + getPackageName())); break;
                 case "bin": i = getPackageManager().getLaunchIntentForPackage("com.sec.android.gallery3d"); break;
+                case "auto": // the app's own page in Settings, which has the Auto-start switch on these phones
+                    i = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getPackageName()));
+                    Vault.prefs(MainActivity.this).edit().putBoolean("autoSeen", true).apply();
+                    break;
                 default: return;
             }
             if (i != null) runOnUiThread(() -> startActivity(i));

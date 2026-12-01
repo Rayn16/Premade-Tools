@@ -59,7 +59,9 @@ public class WatchJob extends JobService {
         new Thread(() -> {
             Watcher.runOnce(this);
             Downloads.saveAll(this); // anything that finished while the phone was away
-            if (p.getJobId() == ON_CHANGE) schedule(this);
+            // The change watch fires once, so it's set again after its own run. After a restart it's gone, and this
+            // phone may never be told it restarted (Infinix and others hold that back), so any run sets it again.
+            if (p.getJobId() == ON_CHANGE || getSystemService(JobScheduler.class).getPendingJob(ON_CHANGE) == null) schedule(this);
             jobFinished(p, false);
         }).start();
         return true;

@@ -34,8 +34,18 @@ final class Vault {
     static boolean battery(Context c) {
         return ((PowerManager) c.getSystemService(Context.POWER_SERVICE)).isIgnoringBatteryOptimizations(c.getPackageName());
     }
-    /** Gallery keeps a folder in the bin while its Recycle bin is on. */
-    static boolean binOn() { return new File(TRASH, "com.sec.android.gallery3d").exists(); }
+    /** Samsung's Gallery keeps a folder in the bin while its Recycle bin is on. Null on other phones: they have no
+     *  such switch to check, so the pages leave that line out. */
+    static Boolean binOn() {
+        return "samsung".equalsIgnoreCase(android.os.Build.MANUFACTURER) ? new File(TRASH, "com.sec.android.gallery3d").exists() : null;
+    }
+
+    /** Infinix, Tecno and itel stop apps that aren't on their Auto-start list, and an app can't see that list. True
+     *  until the person has been taken to the switch once.
+     *  ponytail: three brands; add others (Xiaomi, Oppo, Vivo) when one of those phones turns up. */
+    static boolean autoStart(Context c) {
+        return android.os.Build.MANUFACTURER.toLowerCase().matches("infinix|tecno|itel.*|transsion") && !prefs(c).getBoolean("autoSeen", false);
+    }
 
     /** Home Wi-Fi, or a VPN such as Tailscale, and the PC answers there. Mobile data alone can't reach the PC. */
     static boolean canReachHome(Context c) {
