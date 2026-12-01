@@ -125,7 +125,7 @@ function render() {
   const install = TOKEN && IOS && !navigator.standalone ? `<div class="notebox is-info">${icon('info')}<div>Tap <b>Share</b> › <b>Add to Home Screen</b> so Premade Friends opens like an app.</div></div>` : '';
   // The phone app's own header and page (m.css), so this page keeps Premade's look when that changes.
   $app.innerHTML = `<header class="ph-title">${MARK}<h1>Friends</h1></header>
-    <main class="ph-body scroller">${install}<p class="tip">Everyone who has Premade Tools. Send them anything, and get what they send you.</p>${inboxView()}${frPage()}</main>${frSheet()}`;
+    <main class="ph-body scroller">${install}${TOKEN ? '<p class="tip">Everyone who has Premade Tools. Send them anything, and get what they send you.</p>' : ''}${inboxView()}${frPage()}</main>${frSheet()}`; // not joined yet: the Join box says it
   if (keepFocus && document.getElementById(keepFocus)) document.getElementById(keepFocus).focus();
 }
 
