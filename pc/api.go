@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"crypto/rand"
 	"embed"
 	"encoding/base32"
@@ -62,6 +63,7 @@ func (a *App) routes() http.Handler {
 		w.Write(b)
 	})
 	m.HandleFunc("POST /api/pair", a.pair)
+	m.HandleFunc("POST /api/phone/pair", a.pair) // the same, where the relay's link reaches it: an iPhone with the typed code
 
 	ui2 := func(p string, h http.HandlerFunc) { m.Handle(p, localOnly(h)) }
 	ui2("GET /api/ui/state", a.state)
@@ -562,14 +564,32 @@ func (a *App) saveSettings(w http.ResponseWriter, r *http.Request) {
 	writeJ(w, "ok")
 }
 
+// newPair shows a fresh pairing code: 8 letters and digits, short enough to type on a phone.
+// url/qr are this PC's home address (the Android app installs from it). ios/qrIos open the iPhone app on the relay
+// with the code, from any network: the relay learns the code's hash here, as it does each phone's key (phoneHashes).
 func (a *App) newPair(w http.ResponseWriter, r *http.Request) {
-	code := randCode(10)
+	code := randCode(5)
 	a.mu.Lock()
-	a.pairs[code] = time.Now().Add(15 * time.Minute)
+	for c, exp := range a.pairs { // the ones that ran out
+		if time.Now().After(exp) {
+			delete(a.pairs, c)
+		}
+	}
+	a.pairs[code], a.pairBad = time.Now().Add(15*time.Minute), 0
 	a.mu.Unlock()
+	qr := func(s string) string {
+		png, _ := qrcode.Encode(s, qrcode.Medium, 512)
+		return "data:image/png;base64," + base64.StdEncoding.EncodeToString(png)
+	}
 	link := fmt.Sprintf("http://%s:%d/pair/%s", lanIP(), port, code)
-	png, _ := qrcode.Encode(link, qrcode.Medium, 512)
-	writeJ(w, map[string]string{"url": link, "qr": "data:image/png;base64," + base64.StdEncoding.EncodeToString(png)})
+	out := map[string]string{"url": link, "qr": qr(link), "code": code}
+	ctx, cancel := context.WithTimeout(r.Context(), 4*time.Second) // no internet: the home code alone, without a long wait
+	defer cancel()
+	if base := a.linkURL(); base != "" && a.tellPhones(ctx, base, a.set.Get().LinkKey, a.phoneHashes()) == nil {
+		out["ios"] = strings.TrimSuffix(relayURL, "/") + "/m/?pair=" + code
+		out["qrIos"] = qr(out["ios"])
+	}
+	writeJ(w, out)
 }
 
 // pair turns a fresh QR code into a lasting key for one phone.
@@ -580,6 +600,8 @@ func (a *App) pair(w http.ResponseWriter, r *http.Request) {
 	exp, ok := a.pairs[in.Code]
 	if ok {
 		delete(a.pairs, in.Code)
+	} else if a.pairBad++; a.pairBad >= 10 { // someone is guessing: the code on screen stops working
+		clear(a.pairs)
 	}
 	a.mu.Unlock()
 	if !ok || time.Now().After(exp) {

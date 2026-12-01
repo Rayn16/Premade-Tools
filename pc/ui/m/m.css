@@ -108,6 +108,7 @@
 .m .phone li{min-height:32px}
 .m .phone li .btn{margin-left:auto}
 .m .phone .guide{grid-column:1/-1;margin-top:12px;display:grid;gap:12px}
+.m .phone .guide li{display:list-item;min-height:0} /* the guide's numbered steps, not the check rows above them (.phone li) */
 
 /* settings and the iPhone's Shortcut guides */
 .m .sec>h2{font-size:15px;color:var(--fg)}
@@ -135,3 +136,4 @@
 .m .sheet-title{font-size:17px;line-height:24px}
 .m .frsheet .sheet-title{margin-bottom:8px}
 .m .upd-foot,.m .ask-foot{flex-direction:column-reverse;align-items:stretch}
+#paircode{font-family:var(--mono);text-transform:uppercase;letter-spacing:.08em}

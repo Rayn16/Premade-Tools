@@ -107,7 +107,11 @@ const FF_ARGS = { // what the PC does (pc/conv.go), kept light enough for a phon
   ogg: (s) => ['-vn', '-c:a', 'libvorbis', '-q:a', s ? '3' : '6'],
 };
 const FF_TYPE = { mp4: 'video/mp4', mov: 'video/quicktime', webm: 'video/webm', gif: 'image/gif', mp3: 'audio/mpeg', m4a: 'audio/mp4', wav: 'audio/wav', flac: 'audio/flac', ogg: 'audio/ogg' };
+// ponytail: a safe guess. FFmpeg holds the whole file in memory, more than once, and an iPhone ends a page that
+// takes too much (the app would just close). Raise it if real phones cope with more.
+const FFMAX = 200 << 20;
 async function ffRun(j, f, args, out) {
+  if (f.size > FFMAX) throw new Error(`${f.name} is too big for this phone to work on by itself (over 200 MB). Do it when your PC is reachable.`);
   const ff = await ffmpeg(), inName = 'in.' + (f.name.split('.').pop() || 'bin').toLowerCase();
   await ff.writeFile(inName, new Uint8Array(await f.arrayBuffer()));
   ffJob = j;

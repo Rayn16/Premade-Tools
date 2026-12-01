@@ -36,12 +36,15 @@ function dlFields(j) {
     where: whereOf(j, IOS ? (j.audio ? 'In Files' : 'In your Photos') : 'In Gallery'), when: stamp(new Date(j.at)), pct: live ? (j.state === 'queued' ? 0 : j.pct) : -1 };
 }
 
-// Save: the S23 app saves it into Gallery. The iPhone opens a photo or video in Safari, whose Share button has
-// Save Image and Save Video (several files: pick each from a menu); sound and files go to Files, several as one ZIP.
+// Save: the S23 app saves it into Gallery. The iPhone opens its Share sheet with every file (Save Image, Save Video,
+// Save to Files; saveBtn in m.js). Where that can't be (an old iPhone, over 300 MB, a long playlist) it's the plain
+// links: a photo or video opens, sound and files go to Files, several as one ZIP.
 // It stays after saving: on the iPhone, opening it doesn't mean it was saved.
 function dlSaveButton(j) {
   const fs = j.files || [];
   if (NATIVE?.saveDownload) return j.from === ST?.me && j.fetched ? '' : `<button type="button" class="btn text" data-dlsave="${j.id}">Save</button>`;
+  const share = fs.length && fs.length <= 20 && j.size < BIG && saveBtn('dl' + j.id, fs.map((f, n) => [fileURL(j, n), f.name.split(/[\\/]/).pop()]), 'class="btn text"', 'Save', '/api/phone/dl/fetched/' + j.id);
+  if (share) return share;
   if (j.audio || fs.every((f) => f.kind === 'audio' || f.kind === 'file')) return `<a class="btn text" href="${fs.length > 1 ? `${PCURL}/api/phone/dl/zip/${j.id}?t=${encodeURIComponent(TOKEN)}` : fileURL(j, 0, true)}" data-dlgot="${j.id}">Save</a>`;
   if (fs.length === 1) return `<a class="btn text" href="${fileURL(j, 0)}" target="_blank" data-dlgot="${j.id}">Save</a>`;
   return more('dlsave' + j.id, fs.map((f, n) => `<a role="menuitem" href="${fileURL(j, n)}" target="_blank" data-dlgot="${j.id}">${icon(f.kind === 'video' ? 'video' : 'photo')}${f.kind === 'video' ? 'Video' : 'Photo'} ${n + 1}</a>`), 'Save');

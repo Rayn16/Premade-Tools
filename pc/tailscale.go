@@ -131,7 +131,8 @@ func (t *tailscale) setup(a *App) string {
 	return t.set(fmt.Sprintf("https://%s:%d", name, tsPort), "ok")
 }
 
-// withCORS lets the phone pages on the relay call this PC's phone routes. Every one of them still needs a phone's key.
+// withCORS lets the phone pages on the relay call this PC's phone routes. Every one of them still needs a phone's key
+// (pairing: the code on this PC's screen).
 func withCORS(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if o := r.Header.Get("Origin"); o != "" && o == strings.TrimSuffix(relayURL, "/") && strings.HasPrefix(r.URL.Path, "/api/phone/") {

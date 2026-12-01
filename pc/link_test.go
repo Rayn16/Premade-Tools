@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -76,6 +77,24 @@ func TestRelayLink(t *testing.T) {
 	if c, _, _ := do("GET", "/api/phone/state", nil, "Authorization", "Bearer wrong"); c != 401 && c != 403 {
 		t.Fatalf("a wrong phone key got %d", c)
 	}
+	rec := httptest.NewRecorder() // a new iPhone, anywhere, with the code the PC shows: the relay knows the code at once
+	a.newPair(rec, httptest.NewRequest("GET", "/api/ui/pair", nil))
+	var shown struct{ Code, Ios string }
+	json.Unmarshal(rec.Body.Bytes(), &shown)
+	if shown.Ios != relay+"/m/?pair="+shown.Code {
+		t.Fatalf("no iPhone address for the code: %+v", shown)
+	}
+	sum = sha256.Sum256([]byte(shown.Code))
+	res, err := http.Get(relay + "/find/" + hex.EncodeToString(sum[:]))
+	if err != nil || res.StatusCode != 200 {
+		t.Fatalf("the relay doesn't know the pairing code: %v %v", res, err)
+	}
+	c0, b0, _ := do("POST", "/api/phone/pair", []byte(`{"code":"`+shown.Code+`","kind":"iphone"}`))
+	var paired struct{ Token string }
+	json.Unmarshal(b0, &paired)
+	if c, _, _ := do("GET", "/api/phone/state", nil, "Authorization", "Bearer "+paired.Token); c0 != 200 || c != 200 {
+		t.Fatalf("pairing through the relay: %d %s, then state %d", c0, b0, c)
+	}
 	big := make([]byte, 5<<20)
 	rand.Read(big)
 	copy(big, "\x00\x00\x00\x18ftypheic")
@@ -114,5 +133,52 @@ func TestRelayLink(t *testing.T) {
 	r.Header.Set("Authorization", "Bearer "+randHex(32))
 	if res, err := http.DefaultClient.Do(r); err != nil || res.StatusCode != 401 {
 		t.Fatalf("another key wasn't refused: %v %v", res.StatusCode, err)
+	}
+}
+
+// A phone pairs with the code typed in: the PC lists the code's hash for the relay, the code works once, on the route
+// the relay's link reaches, and guessing kills it.
+func TestPairByCode(t *testing.T) {
+	dir := t.TempDir()
+	a := &App{set: &Settings{path: filepath.Join(dir, "vault.json")}, pairs: map[string]time.Time{}, warn: map[string]time.Time{}}
+	h := a.routes()
+	show := func() string {
+		w := httptest.NewRecorder()
+		a.newPair(w, httptest.NewRequest("GET", "/api/ui/pair", nil))
+		var out struct{ Code string }
+		json.Unmarshal(w.Body.Bytes(), &out)
+		return out.Code
+	}
+	pair := func(code string) (int, string) {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest("POST", "/api/phone/pair", strings.NewReader(`{"code":"`+code+`","kind":"iphone"}`)))
+		var out struct{ Token string }
+		json.Unmarshal(w.Body.Bytes(), &out)
+		return w.Code, out.Token
+	}
+	code := show()
+	sum := sha256.Sum256([]byte(code))
+	if len(code) != 8 || !strings.Contains(a.phoneHashes(), hex.EncodeToString(sum[:])) {
+		t.Fatalf("code %q isn't 8 long or its hash isn't told to the relay: %s", code, a.phoneHashes())
+	}
+	c, tok := pair(code)
+	if c != 200 || tok == "" || len(a.set.Get().Phones) != 1 || a.set.Get().Phones[0].Token != tok {
+		t.Fatalf("pairing: %d %q %+v", c, tok, a.set.Get().Phones)
+	}
+	if c, _ := pair(code); c != 403 {
+		t.Fatalf("the code worked twice: %d", c)
+	}
+	if strings.Contains(a.phoneHashes(), hex.EncodeToString(sum[:])) {
+		t.Fatal("a used code is still told to the relay")
+	}
+	a.pairs["ranout00"] = time.Now().Add(-time.Minute)
+	if code = show(); len(a.pairs) != 1 {
+		t.Fatalf("a code that ran out is kept: %v", a.pairs)
+	}
+	for range 10 {
+		pair("aaaaaaaa")
+	}
+	if c, _ := pair(code); c != 403 {
+		t.Fatalf("the code survived ten wrong guesses: %d", c)
 	}
 }

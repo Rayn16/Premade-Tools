@@ -301,6 +301,14 @@ func (w *linkWriter) finish() {
 // (/find/<hash>) and never needs pairing again when this PC's addresses change.
 func (a *App) phoneHashes() string {
 	var hs []string
+	a.mu.Lock()
+	for code, exp := range a.pairs { // and the pairing code on screen, so a new iPhone finds this PC with it
+		if time.Now().Before(exp) {
+			sum := sha256.Sum256([]byte(code))
+			hs = append(hs, hex.EncodeToString(sum[:]))
+		}
+	}
+	a.mu.Unlock()
 	for _, p := range a.set.Get().Phones {
 		sum := sha256.Sum256([]byte(p.Token))
 		hs = append(hs, hex.EncodeToString(sum[:]))

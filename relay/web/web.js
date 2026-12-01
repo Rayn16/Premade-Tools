@@ -16,8 +16,8 @@ const $app = document.getElementById('app');
 const FRAPI = {
   base: '/w', hdr: {}, touch: true,
   sheet: (label, body) => `<div class="msheet" data-frclose><div class="msheet-card" role="dialog" aria-modal="true" aria-label="${label}"><div class="grab"><span></span></div>
-    <div class="msheet-body frsheet"><h2 class="sheet-title">${label}</h2>${body}</div>
-    <div class="actions"><button type="button" class="btn block" data-fr="close">Cancel</button></div></div></div>`,
+    <div class="msheet-body scroller frsheet"><h2 class="sheet-title">${label}</h2>${body}</div>
+    <div class="msheet-acts"><button type="button" class="btn block" data-fr="close">Cancel</button></div></div></div>`,
 };
 
 async function relay(method, path, body) {
@@ -93,14 +93,14 @@ async function inboxRefresh() {
 }
 function inboxView() {
   if (!INBOX.length) return '';
-  return `<section class="sec"><h2 class="group-label">Sent to you</h2><div class="rows hrows">${INBOX.map((it) => {
+  return `<section class="sec"><h2>Sent to you</h2><div class="rows">${INBOX.map((it) => { // the same rows as everywhere (rowOf, common.js)
     const got = GOT[it.id];
-    const btn = got === 'saving' ? `<span class="btn small" aria-disabled="true">${icon('spin', 'spin')}Getting it</span>`
-      : got ? `<button type="button" class="btn small primary" data-w="share" data-id="${it.id}">${icon('save')}Save now</button>`
-      : `<button type="button" class="btn small" data-w="save" data-id="${it.id}">${icon('save')}Save</button>`;
-    return `<div class="row"><span class="thumb" style="--h:${pdfHue(it.id)}">${icon(/\.(jpe?g|png|heic|gif|webp)$/i.test(it.name) ? 'photo' : /\.(mp4|mov|m4v|webm)$/i.test(it.name) ? 'video' : 'file')}</span>
-      <div class="row-text grow"><span class="row-title clip">${esc(it.name)}</span><div class="hmeta"><span>From ${esc(it.fromName)} · ${hm(new Date(it.at))} · ${size(it.size)}</span></div></div>
-      <div class="hacts">${btn}<button type="button" class="iconbtn" data-w="drop" data-id="${it.id}" aria-label="Delete" title="Delete">${icon('x')}</button></div></div>`;
+    const btn = got === 'saving' ? `<span class="btn text" aria-disabled="true">${icon('spin', 'spin')}Getting it</span>`
+      : got ? `<button type="button" class="btn text" data-w="share" data-id="${it.id}">Save now</button>`
+      : `<button type="button" class="btn text" data-w="save" data-id="${it.id}">Save</button>`;
+    return rowOf({ th: thumb(/\.(jpe?g|png|heic|gif|webp)$/i.test(it.name) ? 'photo' : /\.(mp4|mov|m4v|webm)$/i.test(it.name) ? 'video' : 'file', ''), title: esc(it.name),
+      meta: esc(`From ${it.fromName}, ${size(it.size)}`), when: hm(new Date(it.at)),
+      acts: `${btn}<button type="button" class="iconbtn" data-w="drop" data-id="${it.id}" aria-label="Delete" title="Delete">${icon('x')}</button>` });
   }).join('')}</div></section>`;
 }
 async function save(it) {
@@ -122,10 +122,10 @@ async function done(id) {
 
 function render() {
   const keepFocus = document.activeElement?.id;
-  const install = TOKEN && IOS && !navigator.standalone ? `<p class="mhint">${icon('info')}<span>Tap <b>Share</b> › <b>Add to Home Screen</b> so Premade Friends opens like an app.</span></p>` : '';
-  $app.innerHTML = `<div class="topbar"><span class="crest"><img src="/icon.svg" alt=""></span><span class="wordmark-app">Friends</span></div>
-    <div class="titlerow"><div class="titlerow-text"><h1 class="pagetitle">Friends</h1><p class="pagelede">Everyone who has Premade Tools. Send them anything, and get what they send you.</p></div></div>
-    <div class="feed scroller">${install}${inboxView()}${frPage()}</div>${frSheet()}`;
+  const install = TOKEN && IOS && !navigator.standalone ? `<div class="notebox is-info">${icon('info')}<div>Tap <b>Share</b> › <b>Add to Home Screen</b> so Premade Friends opens like an app.</div></div>` : '';
+  // The phone app's own header and page (m.css), so this page keeps Premade's look when that changes.
+  $app.innerHTML = `<header class="ph-title">${MARK}<h1>Friends</h1></header>
+    <main class="ph-body scroller">${install}${TOKEN ? '<p class="tip">Everyone who has Premade Tools. Send them anything, and get what they send you.</p>' : ''}${inboxView()}${frPage()}</main>${frSheet()}`; // not joined yet: the Join box says it
   if (keepFocus && document.getElementById(keepFocus)) document.getElementById(keepFocus).focus();
 }
 

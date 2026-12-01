@@ -1,5 +1,5 @@
 // Transcribe's box and rows, shared by the PC window (tr-ui.js) and the phones (mtr.js), which set TRAPI:
-// { base, hdr, touch, after(), acts(job), where(job), url(job, n, dl) }. The PC's Whisper does the work.
+// { base, hdr, touch, after(), acts(job), where(job), url(job, n, dl), save?(job, n, file, label) }. The PC's Whisper does the work.
 'use strict';
 
 ICON.transcribe = '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3M8 21h8"/>';
@@ -78,7 +78,10 @@ function trTextView(j) {
   const srt = j.files.map((f, n) => [f, n]).filter(([f]) => /\.srt$/i.test(f.name));
   return `<div class="trtext scroller" dir="auto">${t ? esc(t) : '<i>No speech was heard.</i>'}</div>
     <div class="trbar"><button type="button" class="btn small primary" data-tr="copy" data-id="${j.id}">${icon(T.copied === j.id ? 'check' : 'copy')}${T.copied === j.id ? 'Copied' : 'Copy text'}</button>
-      ${srt.map(([f, n]) => `<a class="btn small" href="${TRAPI.url(j, n, true)}">${icon('save')}Subtitles${srt.length > 1 ? ' · ' + esc(f.name.split(/[\\/]/).pop()) : ' (.srt)'}</a>`).join('')}</div>`;
+      ${srt.map(([f, n]) => { // save: the iPhone's Share sheet, where a link would open the file over the app
+        const label = `${icon('save')}Subtitles${srt.length > 1 ? ' · ' + esc(f.name.split(/[\\/]/).pop()) : ' (.srt)'}`;
+        return TRAPI.save?.(j, n, f, label) || `<a class="btn small" href="${TRAPI.url(j, n, true)}">${label}</a>`;
+      }).join('')}</div>`;
 }
 
 // A job as a row (rowOf in common.js), with its text under it once opened; the device adds where it went and its buttons.
