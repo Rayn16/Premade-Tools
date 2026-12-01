@@ -12,6 +12,12 @@ ICON.upload = '<path d="M12 16V5M7 9l5-5 5 5M5 20h14"/>';
 ICON.doc = '<path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5M10 13h6M10 17h6"/>';
 
 let CVS = null; // /api/phone/cv
+// One file input that outlives every redraw (the label points at it with for="cvpick"). The iPhone's picker stays
+// open while the page redraws under it, and an input swapped out meanwhile never says what was picked.
+const cvInput = Object.assign(document.createElement('input'), { type: 'file', id: 'cvpick', multiple: true });
+cvInput.style.cssText = 'position:fixed;left:-200px;width:1px;height:1px;opacity:0';
+document.body.append(cvInput);
+cvInput.addEventListener('change', () => { CS.files = [...cvInput.files]; CS.err = ''; cvInput.value = ''; render(); });
 const cvJobs = () => [...ljOf('cv'), ...(CVS?.jobs || [])];
 const cvBusy = () => cvJobs().some(isLive);
 const cvExt = (n) => (n.split('.').pop() || '').toLowerCase();
@@ -100,7 +106,7 @@ function cvView() {
   const { kind, why } = cvPicked();
   const many = CS.files.length > 1, total = CS.files.reduce((s, f) => s + f.size, 0);
   const box = !CS.files.length
-    ? `<label class="cvdrop">${icon('upload')}<b>Pick files</b><small>${IOS ? 'Photos, videos, or anything in Files' : 'Photos, videos, music or documents'}</small><input type="file" id="cvpick" multiple hidden></label>`
+    ? `<label class="cvdrop" for="cvpick">${icon('upload')}<b>Pick files</b><small>${IOS ? 'Photos, videos, or anything in Files' : 'Photos, videos, music or documents'}</small></label>`
     : `<div class="cvpicked"><div class="cvchips">${CS.files.slice(0, 4).map((f) => `<span class="cvchip">${icon(cvIcon[cvKind(f.name)?.id] || 'doc')}<span>${esc(f.name)}</span></span>`).join('')}${CS.files.length > 4 ? `<span class="cvchip more">+${CS.files.length - 4}</span>` : ''}</div>
         <button type="button" class="btn small" data-cvclear>Start over</button></div>
       <div class="under">${why ? `<span class="detected is-bad">${icon('alert')}<span>${esc(why)}</span></span>` : `<span class="detected"><i class="dotlight"></i><span><b>${CS.files.length} ${esc(kind.label.toLowerCase())}${many ? 's' : ''}</b> · ${size(total)}</span></span>`}</div>
@@ -176,8 +182,7 @@ $app.addEventListener('click', async (e) => {
   } catch (err) { CS.err = err.message; render(); }
 });
 $app.addEventListener('change', (e) => {
-  if (e.target.id === 'cvpick') { CS.files = [...e.target.files]; CS.err = ''; render(); }
-  else if (e.target.id === 'cvsmall') CS.small = e.target.checked;
+  if (e.target.id === 'cvsmall') CS.small = e.target.checked;
   else if (e.target.id === 'cvcombine') CS.combine = e.target.checked;
 });
 cvRefresh().then(() => { if (ST) render(); });

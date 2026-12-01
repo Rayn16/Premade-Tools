@@ -9,6 +9,7 @@ const TRAPI = {
   after: () => trPoll(),
   url: (j, n, dl) => j.local ? ljURL(j, n) : `${PCURL}/api/phone/tr/file/${j.id}/${n}?t=${encodeURIComponent(TOKEN)}${dl ? '&dl=1' : ''}`,
   where: (j) => j.local ? ljWhere(j) : '', // the text is right there, under Text
+  save: (j, n, f, label) => saveBtn('tr' + j.id + n, [[TRAPI.url(j, n), f.name.split(/[\\/]/).pop()]], 'class="btn small"', label),
   acts: (j) => j.local ? ljSaveBtn(j) : more('tr' + j.id, [frShareBtn('tr', j), j.from === ST?.me && `<button type="button" role="menuitem" data-trremove="${j.id}">${icon('x')}Remove from the list</button>`]),
 };
 
@@ -24,10 +25,11 @@ function trToolsView() {
 
 const SHORTCUT_TR = 'Transcribe with Premade';
 
-// iPhone: Home Screen apps reach the PC over http, where Safari keeps the mic off, so a Shortcut records instead.
+// iPhone: the icon from the relay (https) records by itself, so there the Shortcut is only for the Share button. The
+// old icon (pages from the PC over http) has no microphone, so a Shortcut records instead.
 function trShortcutGuide() {
   const base = PCLINK, t = encodeURIComponent(TOKEN);
-  return `<section class="sec"><h2>Record and transcribe</h2><p class="tip">Safari keeps the microphone off for Premade, so a Shortcut records instead. Make it once.</p>
+  return `<section class="sec"><h2>${trCanRecord() ? 'Share button' : 'Record and transcribe'}</h2><p class="tip">${trCanRecord() ? `Record works right here in Premade. To send a voice memo from Voice Memos or any app, make the <b>${SHORTCUT_TR}</b> Shortcut once.` : 'Safari keeps the microphone off for Premade, so a Shortcut records instead. Make it once.'}</p>
     <details class="iosguide"><summary>Set up "${SHORTCUT_TR}"</summary><ol>
       <li>Open <b>Shortcuts</b>, tap <b>+</b> and name it <b>${SHORTCUT_TR}</b>. Tap <b>ⓘ</b> and turn on <b>Show in Share Sheet</b>; under <b>Receive</b>, pick <b>Media</b> and <b>Files</b>. Then it also takes voice memos from Voice Memos › Share.</li>
       <li><b>If</b> <b>Shortcut Input</b> <b>has any value</b>: <b>Set Variable</b> <b>Sound</b> to <b>Shortcut Input</b>. <b>Otherwise</b>: <b>Record Audio</b> (tap the arrow: Start Recording <b>Immediately</b>, Finish Recording <b>On Tap</b>) and <b>Set Variable</b> <b>Sound</b> to <b>Recorded Audio</b>. <b>End If</b>.</li>
@@ -43,7 +45,7 @@ function trSettingsView() {
   const e = TRST?.local ? {} : TRST?.engine || {};
   return `${IOS ? trShortcutGuide() : ''}
     <section class="sec"><h2>On ${ME}</h2>
-      <div class="srow"><span class="grow">Text and subtitles<span class="h">Tap Text on a finished file, then Copy text. Subtitles (.srt) ${IOS ? 'open in Safari; tap Share › Save to Files' : 'save into Downloads'}.</span></span></div></section>
+      <div class="srow"><span class="grow">Text and subtitles<span class="h">Tap Text on a finished file, then Copy text. Subtitles (.srt) ${IOS ? 'open the Share sheet: pick Save to Files' : 'save into Downloads'}.</span></span></div></section>
     <section class="sec"><h2>On your PC</h2>
       <div class="srow"><span class="grow">Save folder<span class="h mono">${esc(TRST?.local ? '' : TRST?.dir || '')}</span><span class="h">A .txt and an .srt of everything stay here. Every tool saves into this one folder. Change it on the PC in Settings.</span></span></div>
       <div class="srow"><span class="grow">Speech engine<span class="h">${e.state === 'ok' ? `Whisper is ready${e.gpu ? ' on the graphics card' : ''}.${e.translate ? ' Translating to English is ready too.' : ''}` : e.state === 'installing' ? `Your PC is getting it (${e.pct}%).` : 'Your PC gets Whisper (free, about 2.3 GB) the first time something is transcribed.'}</span></span>${e.state === 'ok' ? '<span class="ok">Ready</span>' : ''}</div>

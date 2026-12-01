@@ -3,6 +3,9 @@
 'use strict';
 
 const qs = new URLSearchParams(location.hash.slice(1) || location.search); // Android: #t=…; iPhone Home Screen app: ?t=…
+// An icon keeps the address it was added with. Once this phone was connected again with a code (connect below), that
+// old key is remembered as ptover, and what was saved then wins over the icon's address.
+try { if (qs.get('t') && qs.get('t') === localStorage.getItem('ptover')) ['t', 'pc', 'link', 'lan'].forEach((k) => qs.delete(k)); } catch (e) {}
 if (qs.get('t')) { try { localStorage.setItem('vaultToken', qs.get('t')); } catch (e) {} }
 const TOKEN = qs.get('t') || (() => { try { return localStorage.getItem('vaultToken'); } catch (e) { return null; } })();
 const NATIVE = window.Vault || null; // Android bridge, absent on iPhone
@@ -25,6 +28,7 @@ const PAGES = {
   deleted: ['Vault', () => deletedView(), 'settings'], phones: ['Vault', () => phonesView(), 'settings'], friends: ['Friends', () => frToolsView()],
   dlsettings: ['Download settings', () => dlSettingsView()], cvsettings: ['Convert settings', () => cvSettingsView()], pdfsettings: ['PDF settings', () => pdfSettingsView()],
   trsettings: ['Transcribe settings', () => trSettingsView()], dropsettings: ['File drop settings', () => dropSettingsView()], settings: ['Settings', () => settingsView()],
+  connect: ['Connect to your PC', () => connectView()],
 };
 // The tools on Home: page and icon.
 const HOME = [['dl', 'dl'], ['convert', 'convert'], ['pdf', 'pdf'], ['transcribe', 'transcribe'], ['drop', 'drop'], ['deleted', 'shield'], ['friends', 'friends']];
@@ -34,6 +38,7 @@ const S = { page: PAGES[history.state?.page] ? history.state.page : qs.get('tool
 if (!history.state) history.replaceState({ page: S.page, depth: 0 }, '');
 const FLOW = {}; // file id → 'confirm', { wait: text } or { done: true, name, folder }
 let ST = null, ITEMS = [], OFFLINE = false, LAST = '';
+let UNPAIRED = false; // the PC doesn't know this phone's key (forgotten there, or never connected): not the same as out of reach
 let DL = null; // /api/phone/dl, drawn by mdl.js
 const $app = document.getElementById('app');
 TAPROWS = true; // a finished row opens its buttons in a sheet (common.js)
@@ -57,7 +62,8 @@ function sheetStep() {
 addEventListener('popstate', (e) => {
   if (OWNBACK) { OWNBACK = false; return; }
   if (FLOW[S.sheet] === 'confirm' || FLOW[S.sheet]?.done) delete FLOW[S.sheet];
-  S.page = PAGES[e.state?.page] ? e.state.page : 'home'; S.sheet = null; MENU = ''; SHEET = ''; FR.share = null; DS.ask = null; render();
+  S.page = PAGES[e.state?.page] ? e.state.page : 'home'; S.sheet = null; MENU = ''; SHEET = ''; FR.share = null; DS.ask = null;
+  DOWN = MOVED = 0; render(); // a swipe back shows at once
 });
 
 // A sheet from the bottom follows the finger down and closes past a third of its height (or on a quick flick);
@@ -93,7 +99,9 @@ $app.addEventListener('touchend', dragEnd);
 $app.addEventListener('touchcancel', dragEnd);
 function closeAnySheet() { if (history.state?.sheet) history.back(); else { FR.share = null; DS.ask = null; closeSheet(); } }
 
+let NOKEY = 0; // when the PC last said it doesn't know this phone: nothing asks it again for a while
 async function api(path, body) {
+  if (Date.now() - NOKEY < 25e3) throw new Error('not paired');
   const opt = { headers: { Authorization: 'Bearer ' + TOKEN } };
   if (body !== undefined) { opt.method = 'POST'; opt.headers['Content-Type'] = 'application/json'; opt.body = JSON.stringify(body); }
   let r;
@@ -107,19 +115,23 @@ async function api(path, body) {
     }
     if (!r) throw new Error("Can't reach your PC.");
   }
-  if (!r.ok) throw new Error((await r.text()).trim() || r.statusText);
+  if (!r.ok) {
+    const msg = (await r.text()).trim() || r.statusText;
+    if (r.status === 401 && msg === 'not paired') NOKEY = Date.now();
+    throw new Error(msg);
+  }
   return r.json();
 }
 
 // The relay knows which PC each paired phone belongs to, so a phone with no address for its PC, or an old one,
 // asks it (by a hash of its own key) instead of being paired again. Once per open, then every 5 minutes while out of reach.
+const sha256 = async (s) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s)))].map((b) => b.toString(16).padStart(2, '0')).join('');
 let FOUND = 0;
 async function findPC() {
   if (!HOSTED || !TOKEN || (PCS.length && !OFFLINE) || Date.now() - FOUND < 3e5) return;
   FOUND = Date.now();
   try {
-    const h = [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(TOKEN)))].map((b) => b.toString(16).padStart(2, '0')).join('');
-    const r = await fetch('/find/' + h);
+    const r = await fetch('/find/' + await sha256(TOKEN));
     if (!r.ok) return;
     const { link } = await r.json(), old = kept('link');
     if (!link || link === old) return;
@@ -129,12 +141,34 @@ async function findPC() {
   } catch (e) {}
 }
 
+// Connecting with the code the PC shows (Vault › Phones › Add a phone), from any network: the relay knows which PC is
+// showing a code (by its hash, as with phone keys), and that PC swaps the code for this phone's key over its link.
+async function connect(code) {
+  code = code.toLowerCase().replace(/[^a-z2-7]/g, '');
+  if (code.length !== 8) throw new Error('The code is 8 letters and numbers. Check it on your PC.');
+  let r = await fetch('/find/' + await sha256(code)).catch(() => null);
+  if (!r) throw new Error("No internet right now. Try again when there's a signal.");
+  if (!r.ok) throw new Error("That code isn't right, or it ran out. Check it, or open Add a phone on the PC again for a new one.");
+  const { link } = await r.json();
+  r = await fetch(link + '/api/phone/pair', { method: 'POST', body: JSON.stringify({ code, kind: 'iphone', name: 'iPhone' }) }).catch(() => null);
+  if (!r?.ok) throw new Error(r?.status === 403 ? 'That code has run out. Open Add a phone on the PC again and type the new one.' : "Your PC didn't answer. Check that it's on with Premade Tools open, then try again.");
+  const j = await r.json(), at = { pc: j.remote || '', link: j.link || link }, old = new URLSearchParams(location.search).get('t');
+  try {
+    if (old) localStorage.setItem('ptover', old);
+    localStorage.setItem('vaultToken', j.token);
+    for (const k in at) at[k] ? localStorage.setItem('pt' + k, at[k]) : localStorage.removeItem('pt' + k);
+    ['ptlan', 'vaultCache'].forEach((k) => localStorage.removeItem(k)); // the PC before this one
+  } catch (e) {}
+  // In Safari the key rides in the address, so the icon added next carries it. An icon that's already there keeps its own address.
+  location.replace(navigator.standalone ? '/m/' : `/m/?t=${encodeURIComponent(j.token)}&pc=${encodeURIComponent(at.pc)}&link=${encodeURIComponent(at.link)}`);
+}
+
 let VER = ''; // the PC version these pages came from
 async function refresh() {
   await findPC();
   try {
     [ST, ITEMS, DL] = await Promise.all([api('/api/phone/state'), api('/api/phone/deleted'), api('/api/phone/dl').catch(() => DL), typeof cvRefresh === 'function' && cvRefresh(), typeof pdfPhoneRefresh === 'function' && pdfPhoneRefresh(), typeof trToolsView === 'function' && trRefresh()]); // mcv.js and mpdf.js load after this file
-    OFFLINE = false;
+    OFFLINE = UNPAIRED = false;
     if (VER && VER !== ST.version) { // the PC just updated itself: get the new pages, and the new Android app
       try { localStorage.setItem('ptUpdated', '1'); } catch (e) {}
       if (!busyNow()) { location.reload(); return; }
@@ -152,11 +186,11 @@ async function refresh() {
     dlAfterRefresh();
     try { localStorage.setItem('vaultCache', JSON.stringify([ST, ITEMS])); } catch (e) {}
   } catch (e) {
-    OFFLINE = true;
+    OFFLINE = true; UNPAIRED = e.message === 'not paired' || (HOSTED && !PCS.length);
     if (!ST) { try { [ST, ITEMS] = JSON.parse(localStorage.getItem('vaultCache')) || []; } catch (e2) {} }
     if (!ST) { ST = { me: '', phones: [], version: '', config: { theme: 'red' } }; ITEMS = []; } // never reached the PC: the phone's own tools still work
   }
-  const now = JSON.stringify([ST, ITEMS, OFFLINE, DL, CVS, PDFST, TRST]);
+  const now = JSON.stringify([ST, ITEMS, OFFLINE, UNPAIRED, DL, CVS, PDFST, TRST]);
   if (now !== LAST || S.page === 'phones') render(); // Phones: "checked 5 minutes ago", and the Android app's own checks
   LAST = now;
 }
@@ -178,10 +212,54 @@ function whereOf(j, got) {
   return !mine ? icon('pc') + 'On your PC' : j.fetched ? icon('check') + got : NATIVE ? icon('clock') + 'Saving…' : icon('pc') + 'On your PC';
 }
 
+// ---------- saving to the iPhone ----------
+// Saving is the Share sheet (Save Image, Save Video, Save to Files). It opens only on a tap and needs the file in
+// hand, so the tap fetches the file and then shares it; if the iPhone wants a fresh tap by then, the button says
+// Save now. '' where that can't work (Android, an old iPhone): the caller keeps its plain link.
+const GOT = {}; // key → 'loading', 'failed' or File[]
+const BIG = 300 << 20; // ponytail: a guess at what an iPhone holds in memory; more stays a plain link. Lower it if a big save closes the app.
+// files: [[address, name]…]; done: what to tell the PC once it's saved.
+function saveBtn(key, files, attrs, label = 'Save', done = '') {
+  if (!IOS || !navigator.canShare) return '';
+  const g = GOT[key];
+  return `<button type="button" ${attrs} data-save="${key}" data-files="${esc(JSON.stringify(files))}" data-done="${done}" ${g === 'loading' ? 'disabled' : ''}>${g === 'loading' ? icon('spin', 'spin') + 'Getting it' : Array.isArray(g) ? 'Save now' : g === 'failed' ? 'Try again' : label}</button>`;
+}
+$app.addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-save]');
+  if (!b) return;
+  const key = b.dataset.save, done = b.dataset.done;
+  try {
+    if (!Array.isArray(GOT[key])) {
+      GOT[key] = 'loading'; render();
+      GOT[key] = await Promise.all(JSON.parse(b.dataset.files).map(async ([url, name]) => {
+        const r = await fetch(url);
+        if (!r.ok) throw new Error(); // never save the PC's error as the file
+        const blob = await r.blob();
+        return new File([blob], name, { type: blob.type });
+      }));
+      render();
+    }
+    await navigator.share({ files: GOT[key] });
+    delete GOT[key];
+    if (done) await api(done, {}).catch(() => {});
+    refresh();
+  } catch (err) { if (!Array.isArray(GOT[key])) GOT[key] = 'failed'; } // else the sheet was closed, or wants a fresh tap: the file stays in hand
+  render();
+});
+
+// A redraw swaps the whole page. On an iPhone a tap is dropped when that happens between the finger going down and
+// coming up, and a scroll stops dead. So a redraw waits until the finger is up and the page has stopped moving.
+let DOWN = 0, MOVED = 0, SELF = 0, WAIT = 0; // finger went down, last moved or scrolled, render's own scrolling, a redraw is waiting
+addEventListener('touchstart', () => { DOWN = Date.now(); }, { capture: true, passive: true });
+addEventListener('touchmove', () => { MOVED = Date.now(); }, { capture: true, passive: true });
+addEventListener('scroll', () => { if (Date.now() - SELF > 100) MOVED = Date.now(); }, { capture: true, passive: true });
+addEventListener('click', () => { DOWN = MOVED = 0; }, true); // the tap landed: what it does shows at once
+
 const SCROLL = {}; // each page's scroll, kept for coming back to it
 let DRAWN = '';
 function render() {
-  if (!TOKEN) {
+  if (Date.now() - DOWN < 1000 || Date.now() - MOVED < 250) { WAIT ||= setTimeout(() => { WAIT = 0; render(); }, 100); return; }
+  if (!TOKEN && !HOSTED) {
     $app.innerHTML = `<header class="ph-title">${MARK}<h1>Premade Tools</h1></header><main class="ph-body"><h2 class="block-title">Not paired yet</h2>
       <p class="tip">Open Premade Tools on your PC, choose Vault, then Phones, then Add a phone, and scan the code with this phone.</p></main>`;
     return;
@@ -193,7 +271,10 @@ function render() {
   const [title, page, gear] = PAGES[S.page] || PAGES.home;
   const top = S.page === 'home' ? `<header class="ph-title">${MARK}<h1>${title}</h1><span class="grow"></span><button type="button" class="btn icon" data-go="settings" aria-label="Settings">${icon('settings')}</button></header>`
     : `<header class="ph-top"><button type="button" class="btn icon" data-back aria-label="Back">${icon('back')}</button><h1>${title}</h1><span class="grow"></span>${gear ? `<button type="button" class="btn icon" data-go="${gear}" aria-label="${title} settings">${icon('settings')}</button>` : ''}</header>`;
-  const off = OFFLINE ? `<p class="note">${icon('alert')}<span>Can't reach your PC right now. ${NATIVE ? 'This phone keeps saving what you delete and sends it when you are home.' : HOSTED ? 'This phone does the work itself until it is.' : 'This shows what was there last time.'}</span></p>` : '';
+  const off = !OFFLINE || S.page === 'connect' ? ''
+    : UNPAIRED ? note(HOSTED ? `<b>This iPhone isn't connected to your PC.</b> Its own tools work here until it is.<div class="acts"><button type="button" class="btn small primary" data-go="connect">Connect</button></div>`
+      : `<b>This phone isn't connected to your PC anymore.</b> On the PC, open Premade › Vault › Phones › <b>Add a phone</b> and scan the code with this phone.`)
+    : `<p class="note">${icon('alert')}<span>Can't reach your PC right now. ${NATIVE ? 'This phone keeps saving what you delete and sends it when you are home.' : HOSTED ? 'This phone does the work itself until it is.' : 'This shows what was there last time.'}</span></p>`;
   SHEETROW = '';
   const body = ST ? off + page() : '<p class="tip">Loading…</p>';
   if (!SHEETROW) SHEET = ''; // its row is gone
@@ -203,6 +284,7 @@ function render() {
   DRAWN = S.page;
   sheetStep();
   $app.querySelectorAll('.scroller').forEach((n, i) => { n.scrollTop = same ? keep[i] || 0 : i ? 0 : SCROLL[S.page] || 0; });
+  SELF = Date.now();
   const f = focusId && document.getElementById(focusId);
   if (f && f !== document.activeElement) { f.focus(); try { f.setSelectionRange(caret[0], caret[1]); } catch (e) {} }
   lazyMedia($app);
@@ -221,11 +303,25 @@ function homeView() {
 // iPhones still on the old icon (pages from the PC over the home Wi-Fi): offer the new one, which opens anywhere.
 function moveNudge() {
   if (HOSTED && !navigator.standalone && /iP(hone|ad|od)/.test(navigator.userAgent)) return note('<b>Keep Premade on this iPhone.</b> Tap <b>Share</b> › <b>Add to Home Screen</b>, then open Premade from there. It opens even with your PC off.', 'info');
-  if (HOSTED && !PCS.length) return note('<b>Connect this iPhone to your PC again.</b> On the PC, open Premade › Vault › Phones › <b>Add a phone</b> and scan the code, then open Premade from the new icon. This phone\'s own tools work until then.', 'info');
   if (HOSTED || NATIVE || !ST?.relay || ST.relay.includes('REPLACE') || !/iP(hone|ad|od)/.test(navigator.userAgent)) return '';
   const to = `${ST.relay}/m/?t=${encodeURIComponent(TOKEN)}&pc=${encodeURIComponent(ST.remote || '')}&link=${encodeURIComponent(ST.link || '')}&lan=${encodeURIComponent(location.origin)}`;
   return note(`<b>Premade now works away from home.</b> Open the new version, then tap <b>Share</b> › <b>Add to Home Screen</b> and remove this old icon.<div class="acts"><a class="btn small primary" href="${esc(to)}">Open the new version</a></div>`, 'info');
 }
+
+// ---------- Connect: this phone and the PC, with the code the PC shows ----------
+function connectView() {
+  return `<div class="dlbox cvbox"><h2 class="block-title">Type the code from your PC</h2>
+    <p class="block-hint">On your PC, open Premade Tools, then <b>Vault</b> › <b>Phones</b> › <b>Add a phone</b>. The code is next to the picture. It works from any Wi-Fi or mobile data.</p>
+    <form class="frjoin" id="connectform"><input id="paircode" class="field" maxlength="12" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" placeholder="ABCD-EFGH" aria-label="Code from your PC" value="${esc(S.code || '')}">
+      <button class="btn primary" ${S.busy ? 'disabled' : ''}>${S.busy ? icon('spin', 'spin') + 'Connecting' : 'Connect'}</button></form>
+    <div class="msg bad" role="status">${esc(S.msg)}</div></div>`;
+}
+$app.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  if (e.target.id !== 'connectform' || S.busy) return;
+  S.busy = true; S.msg = ''; render();
+  try { await connect(S.code || ''); } catch (err) { S.busy = false; S.msg = err.message; render(); }
+});
 
 // ---------- Vault: Deleted ----------
 function shown() {
@@ -245,7 +341,8 @@ function deletedView() {
     <div class="filters">${ST.phones.length > 1 ? pick('phone', 'Phone', [['all', 'All phones'], ...ST.phones.map((p) => [p.ID, p.ID === ST.me ? 'This phone' : p.Name])]) : ''}
       ${pick('type', 'Type', [['all', 'All types'], ['photo', 'Photos'], ['video', 'Videos'], ['voice', 'Voice'], ['file', 'Files']])}</div>
     ${ST.vault ? note(esc(ST.vault), 'info') : ''}${iosNudge()}${notes}
-    ${!live().length ? `<div class="empty">${icon('deleted')}<h2>Nothing deleted yet</h2><p>From now on, anything you delete shows up here, newest first.</p></div>`
+    ${!live().length ? (OFFLINE ? `<div class="empty">${icon('pc')}<h2>Your vault is on your PC</h2><p>What your phones deleted shows here once ${ME} reaches it.</p></div>`
+      : `<div class="empty">${icon('deleted')}<h2>Nothing deleted yet</h2><p>From now on, anything you delete shows up here, newest first.</p></div>`)
       : list.length ? byDay(list, (i) => i.deletedAt, tileView, 'pgrid') : `<div class="empty">${icon('search')}<h2>Nothing matches that</h2><p>Try another name, or clear the filters.</p></div>`}`;
 }
 
@@ -273,7 +370,7 @@ function actions(it, p) {
   if (f === 'confirm') return `<div class="confirm"><p class="confirm-text">Delete this from the vault?</p><p class="confirm-sub">The copy on your PC is deleted. It can't be brought back.</p>
     <div class="confirm-row"><button type="button" class="btn" data-unconfirm="${it.id}">Keep it</button><button type="button" class="btn danger" data-dismiss="${it.id}">Delete</button></div></div>`;
   return `${p ? `<button type="button" class="btn primary block" data-restore="${it.id}">Restore to ${it.phone === ST.me ? ME : esc(p.Name)}</button>` : ''}
-    <a class="btn block" href="${view(it.id, true)}" download="${esc(it.name)}">${NATIVE ? 'Download' : 'Save to Files'}</a>
+    ${(it.size < BIG && saveBtn('v' + it.id, [[view(it.id), it.name]], 'class="btn block"', `Save to ${ME}`)) || `<a class="btn block" href="${view(it.id, true)}" download="${esc(it.name)}">${NATIVE ? 'Download' : 'Save to Files'}</a>`}
     <div class="msg bad" role="status">${esc(S.msg)}</div>
     <button type="button" class="quiet" data-askdismiss="${it.id}">Delete from vault</button>`;
 }
@@ -294,21 +391,23 @@ function phonesView() {
   const list = [...ST.phones].sort((a, b) => (b.ID === ST.me) - (a.ID === ST.me)).map((p) => { // this phone first
     const me = p.ID === ST.me, ios = p.Kind === 'iphone', st = (me && local) || p.Status || {}, up = fresh(p) || (me && NATIVE);
     const n = live().filter((i) => i.phone === p.ID).length;
-    const checks = ios ? [[true, 'Backs up when it joins your home Wi-Fi, and when it starts charging'], [true, 'Covers photos and videos, screenshots, screen recordings, WhatsApp and Telegram media. Not voice memos.']]
+    const checks = ios ? (neverBackedUp(p) ? [[true, 'Shows, saves and restores what your other phones deleted']]
+      : [[true, 'Backs up when it joins your home Wi-Fi, and when it starts charging'], [true, 'Covers photos and videos, screenshots, screen recordings, WhatsApp and Telegram media. Not voice memos.']])
       : [[st.binOn !== false, "Gallery's Recycle bin is on", "Gallery's Recycle bin looks off", 'bin'], [st.allFiles, 'All files access allowed', 'All files access is off', 'files'], [st.battery, 'Battery set to Unrestricted', 'Battery is not Unrestricted', 'battery']];
-    const state = ios ? (neverBackedUp(p) ? 'Not backed up yet' : 'Last backup ' + whenShort(new Date(p.LastSeen))) : (up ? 'Watching the bin, checked ' : 'Not seen since ') + ago(p.LastSeen);
+    const state = ios ? (neverBackedUp(p) ? "Connected. What's deleted on it isn't kept yet" : 'Last backup ' + whenShort(new Date(p.LastSeen))) : (up ? 'Watching the bin, checked ' : 'Not seen since ') + ago(p.LastSeen);
     return `<section class="phone">${icon('phones')}<div><h2>${esc(p.Name)}</h2><p class="state"><i class="dot ${ios ? '' : up ? 'on' : 'warn'}"></i>${me ? 'This phone. ' : ''}${state}</p></div><p class="n"><b>${n}</b>kept</p>
       <ul>${checks.map(([ok, yes, no, fix]) => `<li class="${ok ? '' : 'is-bad'}">${icon(ios ? 'info' : ok ? 'check' : 'alert')}<span class="grow">${ok ? yes : no}</span>${!ok && me && NATIVE ? `<button type="button" class="btn small" data-fix="${fix}">Fix</button>` : ''}</li>`).join('')}
         ${me && local?.pending ? `<li>${icon('clock')}<span class="grow">${plural(local.pending, 'file')} waiting to go to your PC when it's reachable</span></li>` : ''}</ul>
-      ${me && ios ? `<div class="guide">${iosGuide(p)}</div>` : ''}</section>`;
+      ${me && ios && !neverBackedUp(p) ? `<div class="guide">${iosGuide(p)}</div>` : ''}</section>`;
   }).join('');
   return `${vaultSeg('phones')}<div class="phones">${list || `<div class="empty">${icon('phones')}<h2>No phones yet</h2></div>`}</div>
     <p class="hint">${icon(OFFLINE ? 'alert' : 'pc')}${OFFLINE ? "Can't reach your PC" : 'Connected to your PC'}</p>
     <p class="hint">${icon('info')}<span>To add another phone, open Premade on your PC: Vault › Phones › <b>Add a phone</b>.</span></p>`;
 }
 
-// iPhone: apps can't see Recently Deleted, so a Shortcut the user builds once sends the PC a copy of
-// each photo and video, and the PC shows a file only after it's gone from the phone.
+// iPhone: apps can't see Recently Deleted. An iPhone that already runs the "Vault backup" Shortcut (it sends the PC a
+// copy of each photo and video, and the PC shows a file only after it's gone from the phone) keeps its guide; one
+// that never did isn't asked to build it, and says its own deleted photos aren't kept yet.
 const SHORTCUT = 'Vault backup';
 const neverBackedUp = (p) => new Date(p.LastSeen) - new Date(p.Paired) < 5000;
 const runShortcut = 'shortcuts://run-shortcut?name=' + encodeURIComponent(SHORTCUT);
@@ -322,7 +421,6 @@ function iosNudge() {
   if (!me || me.Kind !== 'iphone') return '';
   if (me.Held) return heldNote(me);
   if (!navigator.standalone) return note('Tap <b>Share</b>, then <b>Add to Home Screen</b>, then open Premade from there.', 'info');
-  if (neverBackedUp(me)) return note('One more step: add the backup Shortcut. Open <b>Phones</b> and follow the steps.', 'info');
   return '';
 }
 
@@ -422,7 +520,7 @@ $app.addEventListener('change', async (e) => {
     }
   } catch (err) { S.msg = err.message; render(); }
 });
-$app.addEventListener('input', (e) => { if (e.target.id === 'q') { S.q = e.target.value; render(); } });
+$app.addEventListener('input', (e) => { if (e.target.id === 'q') { S.q = e.target.value; render(); } else if (e.target.id === 'paircode') S.code = e.target.value; });
 function closeSheet() {
   if (FLOW[S.sheet] === 'confirm' || FLOW[S.sheet]?.done) delete FLOW[S.sheet];
   S.sheet = null; SHEET = ''; S.msg = ''; render();
@@ -457,14 +555,25 @@ if (HOSTED && 'serviceWorker' in navigator) {
     document.addEventListener('visibilitychange', () => { if (!document.hidden) reg.update().catch(() => {}); });
   }).catch(() => {});
 }
-document.addEventListener("DOMContentLoaded", () => refresh()); // after every tool's file has loaded: with no PC to wait for, the first draw comes at once
+document.addEventListener("DOMContentLoaded", async () => { // after every tool's file has loaded: with no PC to wait for, the first draw comes at once
+  if (HOSTED && qs.get('pair')) { // the iPhone's code on the PC's screen, scanned with the camera
+    const say = (text) => { $app.innerHTML = `<header class="ph-title">${MARK}<h1>Premade Tools</h1></header><main class="ph-body"><p class="tip">${text}</p></main>`; };
+    if (/Android/.test(navigator.userAgent)) return say('This code is for an iPhone. On your PC, pick <b>Android</b> next to the code and scan again.'); // it needs the app, which installs from the PC
+    say('Connecting to your PC…');
+    try { await connect(qs.get('pair')); return; } catch (e) { // say why, and offer the box to type a new code in
+      S.page = 'connect'; S.msg = e.message;
+      history.replaceState({ page: 'connect', depth: 0 }, '', '/m/'); // an icon added from here shouldn't carry the dead code
+    }
+  }
+  refresh();
+});
 try { if (localStorage.getItem('ptUpdated') && NATIVE?.update) NATIVE.update(); localStorage.removeItem('ptUpdated'); } catch (e) {}
 let slow = 0;
 setInterval(() => { // every second while a download runs, else every 30 s
   // A box being typed in isn't redrawn; an empty one (the link box after a download starts) is. Nor is an open sheet:
   // on an iPhone a tap that lands while the page is redrawn is lost, so a busy page made the Send sheet ignore taps.
   const a = document.activeElement;
-  if (document.hidden || S.sheet || SHEET || DS.ask || FR.share || (['q', 'dlurl', 'pdfpw', 'droptext', 'frname', 'frmyname'].includes(a?.id) && a.value)) return;
+  if (document.hidden || S.sheet || SHEET || DS.ask || FR.share || (['q', 'dlurl', 'pdfpw', 'droptext', 'frname', 'frmyname', 'paircode'].includes(a?.id) && a.value)) return;
   if (S.updBusy && Date.now() - S.updAt > 3 * 60e3) { S.updBusy = ''; S.updErr = "Your PC hasn't come back yet. Check that Premade Tools is open on it."; render(); }
   const busy = jobsBusy(); // polls every second
   if (NEWPAGES && !busyNow()) { location.reload(); return; }

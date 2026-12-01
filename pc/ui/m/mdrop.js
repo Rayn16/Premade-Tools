@@ -9,14 +9,16 @@ const DROPAPI = {
   after: () => {},
   url: (it, n, dl) => `${PCURL}/api/phone/drop/file/${it.id}/${n}?t=${encodeURIComponent(TOKEN)}${dl ? '&dl=1' : ''}`,
   thumb: (it, n) => it.files[n].kind === 'photo' && !OFFLINE ? DROPAPI.url(it, n) : '', // photos only, as in every list here
-  // What was sent here: Copy a text, Open a link (Copy is in its ⋯), Save files (the iPhone opens each in Safari).
+  // What was sent here: Copy a text, Open a link (Copy is in its ⋯), Save files (the iPhone's Share sheet, saveBtn in
+  // m.js; where that can't be, each file opens as a link).
   acts: (it) => {
     if (it.to !== DROPST?.me) return '';
     if (it.kind === 'text') return `<button type="button" class="btn text" data-dropm="copy" data-id="${it.id}">${FD.copied === it.id ? 'Copied' : 'Copy'}</button>`;
     if (it.kind === 'link') return `<a class="btn text" href="${esc(it.text)}" target="_blank" rel="noopener" data-dropm="seen" data-id="${it.id}">Open</a>`;
     if (NATIVE?.saveDrop) return `<button type="button" class="btn text" data-dropm="save" data-id="${it.id}">${it.fetched ? 'Save again' : 'Save'}</button>`;
     const a = (n, label) => `<a ${label ? 'role="menuitem"' : 'class="btn text"'} href="${DROPAPI.url(it, n, !IOS)}" target="_blank" data-dropm="seen" data-id="${it.id}">${label || 'Save'}</a>`;
-    return it.files.length === 1 ? a(0) : more('dropsave' + it.id, it.files.map((f, n) => a(n, `${icon(f.kind === 'photo' || f.kind === 'video' ? f.kind : 'file')}${esc(f.name)}`)), 'Save');
+    const share = it.files.reduce((s, f) => s + f.size, 0) < BIG && saveBtn('drop' + it.id, it.files.map((f, n) => [DROPAPI.url(it, n), f.name]), 'class="btn text"', 'Save', '/api/phone/drop/fetched/' + it.id);
+    return share || (it.files.length === 1 ? a(0) : more('dropsave' + it.id, it.files.map((f, n) => a(n, `${icon(f.kind === 'photo' || f.kind === 'video' ? f.kind : 'file')}${esc(f.name)}`)), 'Save'));
   },
   menu: (it) => it.kind === 'link' && it.to === DROPST?.me ? [`<button type="button" role="menuitem" data-dropm="copy" data-id="${it.id}">${icon('copy')}${FD.copied === it.id ? 'Copied' : 'Copy the link'}</button>`] : [],
 };
@@ -87,7 +89,7 @@ function dropSettingsView() {
   return `${IOS ? dropShortcutGuide() : ''}
     <section class="sec"><h2>On ${ME}</h2>
       ${pushBlock(false)}
-      <div class="srow"><span class="grow">Picking up<span class="h">${IOS ? 'Open File drop to see what was sent here. Save opens it in Safari; tap Share › Save Image or Save to Files.' : 'A notification says when something arrives (checked every 15 minutes, and at once while Premade is open). Files save into Download › Premade, the same folder every tool uses.'}</span></span></div>
+      <div class="srow"><span class="grow">Picking up<span class="h">${IOS ? 'Open File drop to see what was sent here. Save opens the Share sheet: pick Save Image, Save Video or Save to Files.' : 'A notification says when something arrives (checked every 15 minutes, and at once while Premade is open). Files save into Download › Premade, the same folder every tool uses.'}</span></span></div>
       <label class="srow"><span class="grow">Sync the clipboard<span class="h">${IOS ? "iPhones only let apps touch the clipboard when you tap, so your PC's copy waits in File drop with a Copy button, and the Shortcut sends yours." : 'What you copy on the PC lands on this phone, and what you copy here reaches the PC while Premade is open (Android hides the clipboard from apps in the background).'}</span></span><input type="checkbox" class="switch" role="switch" id="clipsync" ${DROPST?.clipSync ? 'checked' : ''} ${DROPST && !DROPST.local ? '' : 'disabled'}></label>
     </section>
     <section class="sec"><h2>On your PC</h2>

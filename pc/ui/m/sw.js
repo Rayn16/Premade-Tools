@@ -7,6 +7,7 @@ const SHELL = ['/m/', '/m/index.html', '/pt.css', '/dl.css', '/cv.css', '/pdf.cs
   '/m/common.js', '/m/pdf-core.js', '/m/pdf-edit.js', '/m/tr-core.js', '/m/drop-core.js', '/m/friends-core.js', '/m/local.js', '/m/m.js', '/m/mdl.js', '/m/mcv.js',
   '/m/mpdf.js', '/m/mtr.js', '/m/mdrop.js', '/m/mfriends.js', '/m/icon-180.png', '/m/pdfjs/pdf.min.mjs', '/m/pdfjs/pdf.worker.min.mjs',
   ...['jbig2', 'openjpeg', 'qcms_bg'].map((f) => `/m/pdfjs/wasm/${f}.wasm`),
+  ...['sans-400', 'sans-500', 'sans-600', 'mono-500'].map((f) => `/m/fonts/plex-${f}.woff2`), // else the first no-signal open falls back to the phone's own font
   '/m/whisper.js', '/m/lib/pdf-lib.min.mjs', '/m/lib/pdf-local.mjs', '/m/lib/pdf-edit.mjs', ...['classes', 'const', 'errors', 'index', 'types', 'utils', 'worker'].map((f) => `/m/ffmpeg/${f}.js`)];
 
 self.addEventListener('install', (e) => e.waitUntil(caches.open(NAME).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting())));

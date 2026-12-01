@@ -92,7 +92,7 @@ function devices() {
   const pc = `<div class="dev">${icon('pc')}<div><b>This PC</b><span>${ST.moving ? 'Moving the vault…' : ST.free ? esc(nice(ST.free)) + ' free' : ''}</span></div></div>`;
   const phones = ST.phones.map((p) => {
     const ios = p.Kind === 'iphone', on = !ios && fresh(p) && p.Status?.watching !== false;
-    return `<div class="dev">${icon('phones')}<div><b>${esc(p.Name)}</b><span><i class="dot ${on ? 'on' : ios ? '' : 'warn'}"></i>${ios ? 'Backed up ' + ago(p.LastSeen) : on ? 'Watching the bin' : 'Last seen ' + ago(p.LastSeen)}</span></div></div>`;
+    return `<div class="dev">${icon('phones')}<div><b>${esc(p.Name)}</b><span><i class="dot ${on ? 'on' : ios ? '' : 'warn'}"></i>${ios ? (new Date(p.LastSeen) - new Date(p.Paired) < 5000 ? 'Connected' : 'Backed up ' + ago(p.LastSeen)) : on ? 'Watching the bin' : 'Last seen ' + ago(p.LastSeen)}</span></div></div>`;
   }).join('');
   const warn = (ST.warnings || []).map((w) => `<div class="dev is-warn">${icon('alert')}<div><span>${esc(w)}</span></div></div>`).join('');
   return `<div class="devs">${pc}${phones}${warn}</div>`;
@@ -188,9 +188,11 @@ function phonesView() {
   const live = liveItems(ITEMS);
   const list = ST.phones.map((p) => {
     const st = p.Status || {}, ios = p.Kind === 'iphone', up = fresh(p), n = live.filter((i) => i.phone === p.ID).length;
-    const checks = ios ? [[true, 'Backs up when it joins your home Wi-Fi, and when it starts charging'], [true, 'Covers photos and videos, screenshots, screen recordings, WhatsApp and Telegram media. Not voice memos.']]
+    const never = ios && new Date(p.LastSeen) - new Date(p.Paired) < 5000; // an iPhone that never ran the backup Shortcut
+    const checks = never ? [[true, 'Shows, saves and restores what your other phones deleted']]
+      : ios ? [[true, 'Backs up when it joins your home Wi-Fi, and when it starts charging'], [true, 'Covers photos and videos, screenshots, screen recordings, WhatsApp and Telegram media. Not voice memos.']]
       : [[st.binOn !== false, "Gallery's Recycle bin is on", "Gallery's Recycle bin looks off"], [st.allFiles, 'All files access allowed', 'All files access is off'], [st.battery, 'Battery set to Unrestricted', 'Battery is not Unrestricted']];
-    const state = ios ? 'Last backup ' + whenShort(new Date(p.LastSeen)) : (up ? 'Watching the bin, checked ' : 'Not seen since ') + ago(p.LastSeen);
+    const state = never ? "Connected. What's deleted on it isn't kept yet" : ios ? 'Last backup ' + whenShort(new Date(p.LastSeen)) : (up ? 'Watching the bin, checked ' : 'Not seen since ') + ago(p.LastSeen);
     return `<section class="phone">${icon('phones')}<div><h2>${esc(p.Name)}</h2><p class="state"><i class="dot ${ios ? '' : up ? 'on' : 'warn'}"></i>${state}${p.Restores ? `. ${plural(p.Restores, 'file')} waiting to restore` : ''}</p></div>
       <p class="n"><b>${n}</b>kept</p>
       <ul>${checks.map(([ok, yes, no]) => `<li class="${ok ? '' : 'is-bad'}">${icon(ios ? 'info' : ok ? 'check' : 'alert')}${ok ? yes : no + '. Open Premade on the phone and tap Fix.'}</li>`).join('')}</ul>
@@ -202,15 +204,20 @@ function phonesView() {
     <p class="hint">${icon('info')}Files an app deletes without the bin can't be saved. A note shows on Deleted when that happens.</p></div></div></section>`;
 }
 
+const pairCode = () => S.pair.code.toUpperCase().replace(/^(.{4})/, '$1-'); // as the phone shows it: ABCD-EFGH
 function pairSheet() {
   const got = ST.phones.length > S.pairBase ? ST.phones.at(-1) : null;
+  const ios = S.pair.qrIos && S.pairKind !== 'android'; // no qrIos: this PC can't reach the internet right now, so both phones use the home code
   return `<div class="backdrop" data-closepair><section class="sheet" role="dialog" aria-modal="true" aria-label="Add a phone">
     <div class="sheet-head"><div><h2 class="sheet-title">Add a phone</h2><p class="sheet-sub">Scan the code with the phone's camera.</p></div><button type="button" class="iconbtn" data-closepair aria-label="Close">${icon('x')}</button></div>
-    <div class="sheet-body"><div class="qr"><img src="${S.pair.qr}" alt="QR code to pair a phone"></div>
-      <div class="osteps"><div><b>Android</b><p>Install Premade Tools from the page it opens, then allow All files access.</p></div>
-      <div><b>iPhone</b><p>In Safari, tap Share, then Add to Home Screen, then add the Vault shortcut.</p></div></div></div>
-    <div class="waitrow">${got ? `<span class="good">${icon('check')}</span><span>${esc(got.Name)} connected.</span>` : `<i class="pulse"></i><span>Waiting for a phone… <span>It must be on the same Wi-Fi as this PC.</span></span>`}</div>
-    <div class="sheet-foot">${esc(S.pair.url)}</div></section></div>`;
+    <div class="sheet-body"><div class="qr"><img src="${ios ? S.pair.qrIos : S.pair.qr}" alt="QR code to pair a phone"></div>
+      <div class="osteps">${S.pair.qrIos ? `<div class="seg" role="group" aria-label="Phone">${[['iphone', 'iPhone'], ['android', 'Android']].map(([k, l]) => `<button type="button" data-pairkind="${k}" aria-pressed="${ios === (k === 'iphone')}">${l}</button>`).join('')}</div>` : ''}
+      ${ios ? `<div><b>New iPhone</b><p>Premade opens in Safari. Tap Share, then Add to Home Screen.</p></div>
+        <div><b>Already has the Premade icon</b><p>Open it, tap Connect, and type <b class="mono">${pairCode()}</b></p></div>`
+        : `<div><b>Android</b><p>Install Premade Tools from the page it opens, then allow All files access.</p></div>
+        ${S.pair.qrIos ? '' : '<div><b>iPhone</b><p>In Safari, tap Share, then Add to Home Screen.</p></div>'}`}</div></div>
+    <div class="waitrow">${got ? `<span class="good">${icon('check')}</span><span>${esc(got.Name)} connected.</span>` : `<i class="pulse"></i><span>Waiting for a phone… <span>${ios ? 'It can be on any Wi-Fi, or on mobile data.' : 'It must be on the same Wi-Fi as this PC.'}</span></span>`}</div>
+    <div class="sheet-foot">${esc(ios ? S.pair.ios : S.pair.url)}</div></section></div>`;
 }
 
 // The pop-up that offers a new version. "Later" hides it until the window opens again.
@@ -291,10 +298,11 @@ function setupView() {
     title = `Connect your ${n === 2 ? 'Android phone' : 'iPhone'}`;
     note = 'You can add this phone later from Vault › Phones.';
     const steps = n === 2 ? `<li><span>Open the camera on the phone and <b>scan this code</b>.</span></li><li><span>Install <b>Premade Tools</b> from the page it opens.</span></li><li><span>Allow <b>All files access</b>, and set the battery to <b>Unrestricted</b> when the app asks.</span></li><li><span>Keep Gallery's <b>Recycle bin</b> on <span class="path">(Gallery › Menu › Settings › Recycle bin)</span>.</span></li>`
-      : `<li><span><b>Scan this code</b> with the iPhone's camera. Premade opens in Safari.</span></li><li><span>Tap Share, then <b>Add to Home Screen</b>.</span></li><li><span>Open Premade from your home screen and tap <b>Add the shortcut</b>. It then walks you through its two automations: joining home Wi-Fi and starting to charge.</span></li><li><span>In WhatsApp and Telegram, turn on <b>Save to Photos</b>.</span></li>`;
-    body = `<div class="pairgrid"><div class="qrwrap"><div class="qr">${S.pair ? `<img src="${S.pair.qr}" alt="QR code to pair">` : ''}</div><span class="qrnote">Pairing code for this PC</span></div><ol class="howto">${steps}</ol></div>
-      ${got ? `<div class="waiting is-on"><span class="checkmark">${icon('check')}</span><span class="waiting-text"><span class="waiting-title">${esc(ofKind.at(-1).Name)} connected.</span><span class="waiting-sub">${n === 2 ? "It's watching the Recycle bin." : 'It backs up when it joins your home Wi-Fi or starts charging.'}</span></span></div>`
-        : `<div class="waiting"><i class="pulse"></i><span class="waiting-text"><span class="waiting-title">Waiting for your ${n === 2 ? 'phone' : 'iPhone'}…</span><span class="waiting-sub">It must be on the same Wi-Fi as this PC.</span></span></div>`}`;
+      : `<li><span><b>Scan this code</b> with the iPhone's camera. Premade opens in Safari.</span></li><li><span>Tap Share, then <b>Add to Home Screen</b>.</span></li><li><span>Open <b>Premade</b> from your Home Screen. It opens anywhere, even with this PC off.</span></li>`;
+    const any = n === 3 && S.pair?.qrIos; // the iPhone's code works from any network
+    body = `<div class="pairgrid"><div class="qrwrap"><div class="qr">${S.pair ? `<img src="${any || S.pair.qr}" alt="QR code to pair">` : ''}</div><span class="qrnote">Pairing code for this PC</span></div><ol class="howto">${steps}</ol></div>
+      ${got ? `<div class="waiting is-on"><span class="checkmark">${icon('check')}</span><span class="waiting-text"><span class="waiting-title">${esc(ofKind.at(-1).Name)} connected.</span><span class="waiting-sub">${n === 2 ? "It's watching the Recycle bin." : "It shows what your other phones deleted. What's deleted on the iPhone itself isn't kept yet."}</span></span></div>`
+        : `<div class="waiting"><i class="pulse"></i><span class="waiting-text"><span class="waiting-title">Waiting for your ${n === 2 ? 'phone' : 'iPhone'}…</span><span class="waiting-sub">${any ? 'It can be on any Wi-Fi, or on mobile data.' : 'It must be on the same Wi-Fi as this PC.'}</span></span></div>`}`;
   } else {
     title = "You're set";
     note = 'You can change any of this later in Settings.';
@@ -360,6 +368,7 @@ $app.addEventListener('click', async (e) => {
     else if (d.unrestore) { await api('/api/ui/unrestore/' + d.unrestore, {}); FLOW[d.unrestore] = { cancelled: true }; refresh(); }
     else if (d.pair !== undefined) { S.pair = await api('/api/ui/pair'); S.pairBase = ST.phones.length; render(); soon(); }
     else if (d.closepair !== undefined) { S.pair = null; render(); }
+    else if (d.pairkind) { S.pairKind = d.pairkind; render(); }
     else if (d.askforget) { S.ask = { forget: d.askforget }; render(); }
     else if (d.askclear !== undefined) { S.ask = null; render(); }
     else if (d.forget) { await api('/api/ui/forget/' + d.forget, {}); S.ask = null; refresh(); }

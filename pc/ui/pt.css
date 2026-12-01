@@ -260,6 +260,8 @@ body:has(.pt[data-theme="light"]){background:#faf9f7}
 .osteps{flex:1 1 0;min-width:0;display:grid;gap:16px;align-content:start}
 .osteps b{display:block;font-weight:500}
 .osteps p{margin-top:2px;font-size:13px;color:var(--fg2)}
+.osteps .seg{justify-self:start}
+.osteps p b{display:inline;color:var(--fg);font-size:14px}
 .waitrow{display:flex;align-items:center;gap:10px;padding:14px 24px;border-top:1px solid var(--line);font-size:13px}
 .waitrow span span{color:var(--fg2)}
 .pulse{flex:none;width:8px;height:8px;border-radius:50%;background:var(--accent);animation:pt-pulse 1.8s ease-in-out infinite}

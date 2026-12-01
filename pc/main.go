@@ -25,6 +25,7 @@ type App struct {
 	mu      sync.Mutex
 	store   *Store // nil until setup picks a vault folder
 	pairs   map[string]time.Time
+	pairBad int                  // wrong pairing codes tried since the last one was shown
 	warn    map[string]time.Time // last time each warning was shown as a Windows notification
 	upd     string               // newer version waiting, if any
 	updErr  string               // why the last Update now failed
