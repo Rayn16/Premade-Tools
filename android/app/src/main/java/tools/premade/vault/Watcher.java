@@ -242,7 +242,7 @@ final class Watcher {
                 for (String w : WATCHED) watched |= g.rel.startsWith(w);
                 boolean young = nowS - parseLong(e.getValue()[2]) < 15 * 60; // short-lived temp files
                 trail("gone, found nowhere: " + g.rel + (young ? " (new, not reported)" : watched ? "" : " (not a watched folder)"));
-                if (watched && !young) reportMissed(was.getName(), folder, e.getValue()[1]);
+                if (watched && !young && !(Vault.binOn() == null && MEDIA.matcher(g.rel).matches())) reportMissed(was.getName(), folder, e.getValue()[1]);
             }
         }
         now.putAll(again);
@@ -290,6 +290,7 @@ final class Watcher {
                     send(meta);
                 }
             }
+            if (Vault.binOn() == null && Vault.allFiles()) backup(home);
             JSONObject s = new JSONObject().put("allFiles", Vault.allFiles()).put("battery", Vault.battery(c))
                     .put("binOn", Vault.binOn()).put("watching", Vault.allFiles()).put("pending", pendingCount(c))
                     .put("app", Updater.myVersion(c)).put("auto", Vault.autoStart(c))
@@ -302,6 +303,66 @@ final class Watcher {
             if (e.getMessage() != null && e.getMessage().startsWith("401"))
                 Vault.prefs(c).edit().remove("token").apply(); // the PC forgot this phone
         }
+    }
+
+    private static final Pattern MEDIA = Pattern.compile("(?i).+\\.(jpe?g|png|heic|heif|webp|gif|dng|mp4|3gp|mkv|mov|webm)$");
+
+    /** Phones that aren't Samsung: their Gallery hides deleted files where an app can't read them (Infinix keeps them
+     *  in its own app folder). So the PC keeps a hidden copy of each photo and video while it's on the phone, and
+     *  shows it as deleted once this list leaves it out, as it does for an iPhone. Copies go over home Wi-Fi only;
+     *  the first time that's the whole camera roll, a few hundred at a run. */
+    private void backup(boolean home) throws Exception {
+        StringBuilder keys = new StringBuilder();
+        Map<String, File> files = new HashMap<>();
+        String[] cols = {MediaStore.MediaColumns.DATA};
+        try (Cursor cur = c.getContentResolver().query(MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL), cols, null, null)) {
+            String root = Vault.ROOT.getPath() + "/";
+            while (cur != null && cur.moveToNext()) {
+                String path = cur.getString(0);
+                if (path == null || !path.startsWith(root) || path.contains("/.") || !MEDIA.matcher(path).matches()) continue;
+                String rel = path.substring(root.length());
+                boolean watched = false;
+                for (String w : WATCHED) watched |= rel.startsWith(w);
+                if (!watched || rel.startsWith("Download/Premade/")) continue; // what Premade itself saved came from the PC
+                files.put(rel, new File(path));
+                keys.append(rel).append('\n');
+            }
+        }
+        if (files.isEmpty()) return; // never send an empty list: the PC would read it as "everything was deleted"
+        HttpURLConnection h = Vault.open(c, "POST", "/api/phone/ios/backup");
+        String need;
+        try {
+            h.setDoOutput(true);
+            byte[] b = keys.toString().getBytes(StandardCharsets.UTF_8);
+            h.setFixedLengthStreamingMode(b.length);
+            try (OutputStream o = h.getOutputStream()) { o.write(b); }
+            if (h.getResponseCode() != 200) throw new Exception("backup list " + h.getResponseCode());
+            need = Vault.read(h.getInputStream());
+        } finally { h.disconnect(); }
+        if (!home) return;
+        long end = System.currentTimeMillis() + 7 * 60_000; // a job gets 10 minutes; the rest go next run
+        int sent = 0;
+        for (String rel : need.split("\\|")) {
+            File f = files.get(rel);
+            if (f == null || !f.isFile()) continue;
+            if (System.currentTimeMillis() > end) break;
+            HttpURLConnection u = Vault.open(c, "PUT", "/api/phone/upload");
+            try {
+                u.setRequestProperty("X-Key", Vault.enc(rel));
+                u.setRequestProperty("X-Name", Vault.enc(f.getName()));
+                u.setRequestProperty("X-Folder", Vault.enc(rel.contains("/") ? rel.substring(0, rel.lastIndexOf('/')) : ""));
+                u.setRequestProperty("X-Deleted-At", "0");
+                u.setDoOutput(true);
+                u.setFixedLengthStreamingMode(f.length());
+                try (InputStream in = new FileInputStream(f); OutputStream o = u.getOutputStream()) {
+                    byte[] buf = new byte[1 << 16];
+                    for (int n; (n = in.read(buf)) > 0; ) o.write(buf, 0, n);
+                }
+                if (u.getResponseCode() >= 300) throw new Exception("upload " + u.getResponseCode());
+                sent++;
+            } finally { u.disconnect(); }
+        }
+        if (sent > 0) trail("backed up " + sent + " photos and videos to the PC");
     }
 
     private void send(File meta) throws Exception {

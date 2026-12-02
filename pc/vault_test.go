@@ -177,3 +177,20 @@ func TestCancelRestore(t *testing.T) {
 		}
 	}
 }
+
+// An Android phone whose bin can't be read sends copies of what's still on it, then its list; a copy shows only once
+// the list leaves it out.
+func TestAndroidHiddenCopies(t *testing.T) {
+	a, h := testApp(t)
+	call(h, "POST", "/api/phone/ios/backup", strings.NewReader("DCIM/Camera/a.jpg\nDCIM/Camera/b.jpg\n"))
+	for _, k := range []string{"DCIM/Camera/a.jpg", "DCIM/Camera/b.jpg"} {
+		call(h, "PUT", "/api/phone/upload", strings.NewReader("data "+k), "X-Key", k, "X-Name", k[len("DCIM/Camera/"):], "X-Deleted-At", "0")
+	}
+	if n := len(a.getStore().Deleted()); n != 0 {
+		t.Fatalf("%d shown while still on the phone", n)
+	}
+	call(h, "POST", "/api/phone/ios/backup", strings.NewReader("DCIM/Camera/a.jpg\n"))
+	if d := a.getStore().Deleted(); len(d) != 1 || d[0].Name != "b.jpg" {
+		t.Fatalf("after b.jpg went: %+v", d)
+	}
+}
