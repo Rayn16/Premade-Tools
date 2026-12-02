@@ -672,7 +672,9 @@ func (a *App) upload(w http.ResponseWriter, r *http.Request, p *Phone, st *Store
 		name += sniffExt(head)
 	}
 	it := Item{Key: key, Name: name, Folder: unq(h.Get("X-Folder")), Phone: p.ID, DeletedAt: msTime(at)}
-	if p.Kind == "iphone" && at == 0 {
+	// A copy of a file still on the phone: it shows once the phone's list leaves it out (SyncPhoneList). The iPhone's
+	// Shortcut sends no time at all; the Android app says 0.
+	if p.Kind == "iphone" && at == 0 || h.Get("X-Deleted-At") == "0" {
 		it.Hidden = true
 	}
 	saved, err := st.Add(it, body, h.Get("X-Sha256"))

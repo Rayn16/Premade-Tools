@@ -191,7 +191,7 @@ func (a *App) warnings() []string {
 	if st != nil {
 		for _, p := range c.Phones {
 			if n := st.Held(p.ID); n > 0 {
-				out = append(out, fmt.Sprintf("%s's last backup left out %d photos the vault keeps for it, so they don't show as deleted. Open Premade on that iPhone to check.", p.Name, n))
+				out = append(out, fmt.Sprintf("%s's last backup left out %d photos the vault keeps for it, so they don't show as deleted. Open Premade on that phone to check.", p.Name, n))
 			}
 		}
 	}
